@@ -435,12 +435,45 @@ jobs:
           test -s "artifacts/issue82/entry/issue82_entry_09_saved_colony_after_new_process_load.png"
           exit "$load_exit"
 
+      - name: Run building, storage and production regression suites
+        shell: bash
+        timeout-minutes: 55
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/issue55
+          run_suite() {
+            local name="$1"
+            local scene="$2"
+            shift 2
+            local home="$RUNNER_TEMP/godot-home-issue55-$name"
+            mkdir -p "$home/.local/share"
+            local log="artifacts/issue55/$name.log"
+            echo "===== $name (Godot 4.7.2, source $UF_SOURCE_SHA) ====="
+            if HOME="$home" XDG_DATA_HOME="$home/.local/share" \
+              timeout --verbose --signal=TERM --kill-after=15s 20m \
+              godot --headless --path source/godot "$scene" -- \
+              "--uf-suite-id=$name" "$@" >"$log" 2>&1; then
+              grep -F "[UF_SUITE_RESULT]" "$log"
+              grep -F "failed=0 ok=true" "$log"
+            else
+              local code=$?
+              cat "$log"
+              echo "$name failed with exit code $code"
+              return "$code"
+            fi
+          }
+          run_suite building_research res://scenes/dev/building_research_test.tscn --uf-02c-mode=full
+          run_suite storage res://scenes/dev/storage_test.tscn --uf-storage-mode=full
+          run_suite production res://scenes/dev/production_test.tscn --uf-production-mode=full
+
       - name: Upload current-main gameplay regression evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: unbroken-frontier-gameplay-regression-${{ github.run_id }}
-          path: artifacts/issue82/**
+          path: |
+            artifacts/issue82/**
+            artifacts/issue55/**
           if-no-files-found: warn
           retention-days: 30
 
