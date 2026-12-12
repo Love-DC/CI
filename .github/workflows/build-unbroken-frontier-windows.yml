@@ -489,6 +489,44 @@ jobs:
         shell: bash
         run: godot --headless --path source/godot res://scenes/dev/player_hud_test.tscn -- --uf-hud-mode=speed_behavior
 
+      - name: Run camera and remapped movement GUI regression
+        shell: bash
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/hud/camera
+          xvfb-run -a -s "-screen 0 1600x900x24" godot \
+            --path source/godot --resolution 1280x720 --rendering-method gl_compatibility \
+            res://scenes/dev/camera_control_test.tscn -- \
+            --uf-cam-head="$UF_SOURCE_SHA" \
+            --uf-cam-out="$GITHUB_WORKSPACE/artifacts/hud/camera" \
+            --uf-cam-shots
+          test -s artifacts/hud/camera/camera_gui_report.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("artifacts/hud/camera/camera_gui_report.json").read_text())
+          print(json.dumps({
+              "head": report.get("head"),
+              "total": report.get("total"),
+              "passed": report.get("passed"),
+              "failures": report.get("failures"),
+          }, indent=2))
+          if report.get("head") != __import__("os").environ["UF_SOURCE_SHA"]:
+              raise SystemExit("Camera evidence HEAD does not match the checked-out source.")
+          if not report.get("total") or report.get("failures"):
+              raise SystemExit("Camera control regression did not pass.")
+          required = [f"cam_{name}.png" for name in (
+              "01_initial", "02_selected", "03_after_walk", "04_panned",
+              "05_dragged", "06_zoomed", "07_zoom_max", "08_zoom_min",
+              "09_focus", "09b_focus_clears_follow")]
+          missing = [name for name in required if not Path("artifacts/hud/camera", name).is_file()]
+          if missing:
+              raise SystemExit("Camera screenshots are missing: " + ", ".join(missing))
+          PY
+
       - name: Run actual GUI interactions at 1280x720
         shell: bash
         env:
