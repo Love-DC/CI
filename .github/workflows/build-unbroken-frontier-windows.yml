@@ -492,6 +492,7 @@ jobs:
         shell: bash
         run: godot --headless --path source/godot res://scenes/dev/player_hud_test.tscn -- --uf-hud-mode=speed_behavior
 
+      # One-off validation of the latest UX-02C private-source branch.
       - name: Run camera and remapped movement GUI regression
         shell: bash
         env:
