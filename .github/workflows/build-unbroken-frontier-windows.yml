@@ -208,3 +208,326 @@ jobs:
           path: artifacts/logs/**
           if-no-files-found: ignore
           retention-days: 30
+
+  fauna-regression:
+    name: Full gameplay, ecology, production and persistence regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout private game source
+        uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: ${{ inputs.source_ref }}
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install Godot 4.7.2 and Xvfb
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y xvfb
+          curl -fL --retry 3 \
+            "https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip" \
+            -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          sudo install /tmp/godot/Godot_v4.7.2-stable_linux.x86_64 /usr/local/bin/godot
+          godot --version
+          echo "UF_SOURCE_SHA=$(git -C source rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - name: Import project resources
+        shell: bash
+        run: godot --headless --editor --path source/godot --import --quit
+
+      - name: Run chronological grazing review suite
+        shell: bash
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          export HOME="$RUNNER_TEMP/godot-home-fauna-chronology"
+          export XDG_DATA_HOME="$HOME/.local/share"
+          mkdir -p "$HOME" artifacts/issue82/chronology
+          set +e
+          timeout --verbose --signal=TERM --kill-after=15s 10m godot --headless --path source/godot res://scenes/dev/fauna_ecology_test.tscn -- --uf-head="$UF_SOURCE_SHA" --uf-fauna-mode=chronology 2>&1 | tee artifacts/issue82/chronology/chronology.log
+          test_exit=${PIPESTATUS[0]}
+          set -e
+          report="$(find "$HOME/.local/share/godot/app_userdata" -type f -name fauna_ecology_chronology_report.json -print -quit)"
+          if [[ -z "$report" ]]; then
+            echo "Chronology suite did not write fauna_ecology_chronology_report.json"
+            exit 1
+          fi
+          cat "$report"
+          cp "$report" artifacts/issue82/chronology/
+          exit "$test_exit"
+
+      - name: Run compressed plant-history archive page round-trip
+        shell: bash
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          export HOME="$RUNNER_TEMP/godot-home-fauna-history-archive"
+          export XDG_DATA_HOME="$HOME/.local/share"
+          mkdir -p "$HOME" artifacts/issue82/history_archive
+          set +e
+          timeout --verbose --signal=TERM --kill-after=15s 10m godot --headless --path source/godot res://scenes/dev/fauna_ecology_test.tscn -- --uf-head="$UF_SOURCE_SHA" --uf-fauna-mode=history_archive 2>&1 | tee artifacts/issue82/history_archive/history_archive.log
+          test_exit=${PIPESTATUS[0]}
+          set -e
+          report="$(find "$HOME/.local/share/godot/app_userdata" -type f -name fauna_ecology_history_archive_report.json -print -quit)"
+          if [[ -z "$report" ]]; then
+            echo "History archive suite did not write fauna_ecology_history_archive_report.json"
+            exit 1
+          fi
+          cat "$report"
+          cp "$report" artifacts/issue82/history_archive/
+          exit "$test_exit"
+
+      - name: Run fauna ecology full suite
+        shell: bash
+        timeout-minutes: 40
+        run: |
+          set -euo pipefail
+          export HOME="$RUNNER_TEMP/godot-home-fauna-full"
+          export XDG_DATA_HOME="$HOME/.local/share"
+          mkdir -p "$HOME" artifacts/issue82/fauna
+          set +e
+          timeout --verbose --signal=TERM --kill-after=15s 35m godot --headless --path source/godot res://scenes/dev/fauna_ecology_test.tscn -- --uf-head="$UF_SOURCE_SHA" --uf-fauna-mode=full 2>&1 | tee artifacts/issue82/fauna/fauna_full.log
+          test_exit=${PIPESTATUS[0]}
+          set -e
+          report="$(find "$HOME/.local/share/godot/app_userdata" -type f -name fauna_ecology_report.json -print -quit)"
+          if [[ -z "$report" ]]; then
+            echo "Fauna suite did not write fauna_ecology_report.json"
+            exit 1
+          fi
+          cat "$report"
+          cp "$report" artifacts/issue82/fauna/
+          exit "$test_exit"
+
+      - name: Run persistence read in a fresh process
+        shell: bash
+        run: |
+          set -euo pipefail
+          export HOME="$RUNNER_TEMP/godot-home-fauna-full"
+          export XDG_DATA_HOME="$HOME/.local/share"
+          set +e
+          godot --headless --path source/godot res://scenes/dev/fauna_ecology_test.tscn -- --uf-head="$UF_SOURCE_SHA" --uf-save-slot=fauna_persist --uf-autoload-save --uf-fauna-mode=persist_read
+          test_exit=$?
+          set -e
+          report="$(find "$HOME/.local/share/godot/app_userdata" -type f -name fauna_ecology_persist_report.json -print -quit)"
+          if [[ -z "$report" ]]; then
+            echo "Persistence suite did not write fauna_ecology_persist_report.json"
+            exit 1
+          fi
+          cat "$report"
+          cp "$report" artifacts/issue82/fauna/
+          exit "$test_exit"
+
+      - name: Run legacy migration suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          export HOME="$RUNNER_TEMP/godot-home-fauna-full"
+          export XDG_DATA_HOME="$HOME/.local/share"
+          set +e
+          godot --headless --path source/godot res://scenes/dev/fauna_ecology_test.tscn -- --uf-head="$UF_SOURCE_SHA" --uf-fauna-mode=migration
+          test_exit=$?
+          set -e
+          report="$(find "$HOME/.local/share/godot/app_userdata" -type f -name fauna_ecology_migration_report.json -print -quit)"
+          if [[ -z "$report" ]]; then
+            echo "Migration suite did not write fauna_ecology_migration_report.json"
+            exit 1
+          fi
+          cat "$report"
+          cp "$report" artifacts/issue82/fauna/
+          exit "$test_exit"
+
+      - name: Run official-world GUI and fog-memory screenshots
+        shell: bash
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          set -euo pipefail
+          export HOME="$RUNNER_TEMP/godot-home-world-shot"
+          export XDG_DATA_HOME="$HOME/.local/share"
+          mkdir -p "$HOME" artifacts/issue82/world
+          xvfb-run -a -s "-screen 0 1600x900x24" godot \
+            --path source/godot --resolution 1280x720 --rendering-method gl_compatibility \
+            res://scenes/dev/fauna_world_shot.tscn -- \
+            --uf-fauna-shot-prefix="$GITHUB_WORKSPACE/artifacts/issue82/world/fauna_" \
+            --uf-head="$UF_SOURCE_SHA"
+          for shot in fauna_world_herd.png fauna_world_herd_after_tick.png fauna_world_fog_memory.png; do
+            test -s "artifacts/issue82/world/$shot"
+          done
+          report="$(find "$HOME/.local/share/godot/app_userdata" -type f -name fauna_world_shot_report.json -print -quit)"
+          if [[ -z "$report" ]]; then
+            echo "Official-world GUI suite did not write fauna_world_shot_report.json"
+            exit 1
+          fi
+          cat "$report"
+          cp "$report" artifacts/issue82/world/
+
+      - name: Run plant, tree, streaming, save and simulation-clock regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/issue82/broad
+          run_suite() {
+            local name="$1"
+            shift
+            local home="$RUNNER_TEMP/godot-home-$name"
+            mkdir -p "$home"
+            echo "===== $name (Godot 4.7.2, source $UF_SOURCE_SHA) ====="
+            if HOME="$home" XDG_DATA_HOME="$home/.local/share" \
+              godot --headless --path source/godot "$@" \
+              >"artifacts/issue82/broad/$name.log" 2>&1; then
+              tail -n 30 "artifacts/issue82/broad/$name.log"
+            else
+              local code=$?
+              cat "artifacts/issue82/broad/$name.log"
+              echo "$name failed with exit code $code"
+              return "$code"
+            fi
+          }
+          run_suite plant_full res://scenes/dev/plant_ecology_test.tscn --uf-eco-mode=full
+          run_suite tree_loop res://scenes/dev/tree_loop_test.tscn
+          run_suite persistence res://scenes/dev/persistence_test.tscn
+          run_suite world_streaming res://scenes/dev/world_streaming_test.tscn
+          run_suite simulation_clock res://scenes/dev/simulation_clock_test.tscn
+          run_suite colony_exploration res://scenes/dev/colony_exploration_test.tscn -- --uf-mvp-auto
+
+      - name: Run real player entry and colony production loop
+        shell: bash
+        timeout-minutes: 15
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          set -euo pipefail
+          export HOME="$RUNNER_TEMP/godot-home-entry-smoke"
+          export XDG_DATA_HOME="$HOME/.local/share"
+          mkdir -p "$HOME" artifacts/issue82/entry
+          set +e
+          timeout --verbose --signal=TERM --kill-after=15s 12m xvfb-run -a -s "-screen 0 1600x900x24" \
+            godot --path source/godot --resolution 1280x720 --rendering-method gl_compatibility -- \
+            --uf-entry-smoke \
+            --uf-entry-shot-prefix="$GITHUB_WORKSPACE/artifacts/issue82/entry/issue82_entry_" \
+            2>&1 | tee artifacts/issue82/entry/entry_smoke.log
+          test_exit=${PIPESTATUS[0]}
+          set -e
+          grep -F "[UF_SUITE_RESULT] suite=direct" artifacts/issue82/entry/entry_smoke.log
+          grep -F "failed=0 ok=true" artifacts/issue82/entry/entry_smoke.log
+          for shot in 01_main_menu 02_colony_world_from_menu 03_workshop_blueprint_placed 04_workshop_completed 05_production_context_menu 06_worker_carrying_log 07_plank_on_the_ground 08_plank_in_storage; do
+            test -s "artifacts/issue82/entry/issue82_entry_${shot}.png"
+          done
+          test "$test_exit" -eq 0
+
+          set +e
+          timeout --verbose --signal=TERM --kill-after=15s 12m xvfb-run -a -s "-screen 0 1600x900x24" \
+            godot --path source/godot --resolution 1280x720 --rendering-method gl_compatibility -- \
+            --uf-entry-load-smoke \
+            --uf-entry-shot-prefix="$GITHUB_WORKSPACE/artifacts/issue82/entry/issue82_entry_" \
+            2>&1 | tee artifacts/issue82/entry/entry_load_smoke.log
+          load_exit=${PIPESTATUS[0]}
+          set -e
+          grep -F "[UF_SUITE_RESULT] suite=direct" artifacts/issue82/entry/entry_load_smoke.log
+          grep -F "failed=0 ok=true" artifacts/issue82/entry/entry_load_smoke.log
+          test -s "artifacts/issue82/entry/issue82_entry_09_saved_colony_after_new_process_load.png"
+          exit "$load_exit"
+
+      - name: Upload current-main gameplay regression evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unbroken-frontier-gameplay-regression-${{ github.run_id }}
+          path: artifacts/issue82/**
+          if-no-files-found: warn
+          retention-days: 30
+
+  hud-regression:
+    name: HUD, readability, time controls and GUI regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Checkout private game source
+        uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: ${{ inputs.source_ref }}
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install Godot 4.7.2 and Xvfb
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y xvfb
+          curl -fL --retry 3 \
+            "https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip" \
+            -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          sudo install /tmp/godot/Godot_v4.7.2-stable_linux.x86_64 /usr/local/bin/godot
+          godot --version
+          echo "UF_SOURCE_SHA=$(git -C source rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - name: Import project resources
+        shell: bash
+        run: godot --headless --editor --path source/godot --import --quit
+
+      - name: Run bilingual readability regression
+        shell: bash
+        run: godot --headless --path source/godot res://scenes/dev/readability_test.tscn -- --uf-head="$UF_SOURCE_SHA"
+
+      - name: Run HUD regression in headless mode
+        shell: bash
+        run: godot --headless --path source/godot res://scenes/dev/player_hud_test.tscn -- --uf-hud-mode=full
+
+      - name: Run 1x/2x/3x simulation behavior probes
+        shell: bash
+        run: godot --headless --path source/godot res://scenes/dev/player_hud_test.tscn -- --uf-hud-mode=speed_behavior
+
+      - name: Run actual GUI interactions at 1280x720
+        shell: bash
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/hud/1280x720
+          xvfb-run -a -s "-screen 0 1600x900x24" godot \
+            --path source/godot --resolution 1280x720 --rendering-method gl_compatibility \
+            res://scenes/dev/player_hud_test.tscn -- \
+            --uf-hud-mode=full \
+            --uf-hud-window=1280x720 \
+            --uf-hud-shot-prefix="$GITHUB_WORKSPACE/artifacts/hud/1280x720/"
+          for shot in issue50_automatic_work_moving.png issue50_selected_before_move.png issue50_manual_moving.png issue50_manual_move_idle.png; do
+            test -s "artifacts/hud/1280x720/$shot"
+          done
+
+      - name: Run responsive HUD interactions at 900x600
+        shell: bash
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/hud/900x600
+          xvfb-run -a -s "-screen 0 1600x900x24" godot \
+            --path source/godot --resolution 900x600 --rendering-method gl_compatibility \
+            res://scenes/dev/player_hud_test.tscn -- \
+            --uf-hud-mode=full \
+            --uf-hud-window=900x600 \
+            --uf-hud-shot-prefix="$GITHUB_WORKSPACE/artifacts/hud/900x600/"
+          for shot in issue50_automatic_work_moving.png issue50_selected_before_move.png issue50_manual_moving.png issue50_manual_move_idle.png; do
+            test -s "artifacts/hud/900x600/$shot"
+          done
+
+      - name: Upload HUD and time-control evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unbroken-frontier-hud-regression-${{ github.run_id }}
+          path: artifacts/hud/**
+          if-no-files-found: warn
+          retention-days: 30
