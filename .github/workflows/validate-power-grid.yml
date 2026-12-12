@@ -9,7 +9,7 @@ on:
       source_ref:
         description: "Exact Love-DC/Unbroken-Frontier branch, tag or commit to validate"
         required: true
-        default: "fix/issue-10-power-grid-evaluator"
+        default: "6f76967b0723da440e594fd6b7b7f5d83ac5cab3"
         type: string
 
 permissions:
@@ -28,7 +28,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: ${{ inputs.source_ref || 'fix/issue-10-power-grid-evaluator' }}
+          ref: ${{ inputs.source_ref || '6f76967b0723da440e594fd6b7b7f5d83ac5cab3' }}
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
