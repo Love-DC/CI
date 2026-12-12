@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   ux-02c-regression:
+    if: false # Full three-job validation supersedes the focused-only run.
     name: UX-02C controls, camera and HUD regression
     runs-on: ubuntu-24.04
     timeout-minutes: 45
