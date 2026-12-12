@@ -9,7 +9,7 @@ on:
       source_ref:
         description: "Exact Love-DC/Unbroken-Frontier branch, tag or commit to validate"
         required: true
-        default: "06995bc25f81167529a89fe0bca4c58d7cea515"
+        default: "fix/issue-10-power-grid-evaluator"
         type: string
 
 permissions:
@@ -28,7 +28,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: ${{ inputs.source_ref || '06995bc25f81167529a89fe0bca4c58d7cea515' }}
+          ref: ${{ inputs.source_ref || 'fix/issue-10-power-grid-evaluator' }}
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
@@ -44,7 +44,9 @@ jobs:
           unzip -q /tmp/godot.zip -d /tmp/godot
           sudo install /tmp/godot/Godot_v4.7.2-stable_linux.x86_64 /usr/local/bin/godot
           godot --version
-          echo "UF_SOURCE_SHA=$(git -C source rev-parse HEAD)" >> "$GITHUB_ENV"
+          source_sha="$(git -C source rev-parse HEAD)"
+          echo "UF_SOURCE_SHA=$source_sha" >> "$GITHUB_ENV"
+          echo "Checked out Unbroken Frontier source: $source_sha"
 
       - name: Import Godot project resources
         shell: bash
