@@ -1,0 +1,124 @@
+name: Validate UX-02C InputMap Controls
+
+on:
+  push:
+    branches:
+      - test/ux-02c-inputmap-controls
+
+permissions:
+  contents: read
+
+jobs:
+  ux-02c-regression:
+    name: UX-02C controls, camera and HUD regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout private game source
+        uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: feat/ux-02c-inputmap-controls
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install Godot 4.7.2 and Xvfb
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y xvfb
+          curl -fL --retry 3 \
+            "https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip" \
+            -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          sudo install /tmp/godot/Godot_v4.7.2-stable_linux.x86_64 /usr/local/bin/godot
+          godot --version
+          echo "UF_SOURCE_SHA=$(git -C source rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - name: Import project resources
+        shell: bash
+        run: godot --headless --editor --path source/godot --import --quit
+
+      - name: Run bilingual readability regression
+        shell: bash
+        run: godot --headless --path source/godot res://scenes/dev/readability_test.tscn -- --uf-head="$UF_SOURCE_SHA"
+
+      - name: Run HUD regression in headless mode
+        shell: bash
+        run: godot --headless --path source/godot res://scenes/dev/player_hud_test.tscn -- --uf-hud-mode=full
+
+      - name: Run 1x/2x/3x simulation behavior probes
+        shell: bash
+        run: godot --headless --path source/godot res://scenes/dev/player_hud_test.tscn -- --uf-hud-mode=speed_behavior
+
+      - name: Run camera and remapped movement GUI regression
+        shell: bash
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/camera
+          xvfb-run -a -s "-screen 0 1600x900x24" godot \
+            --path source/godot --resolution 1280x720 --rendering-method gl_compatibility \
+            res://scenes/dev/camera_control_test.tscn -- \
+            --uf-cam-head="$UF_SOURCE_SHA" \
+            --uf-cam-out="$GITHUB_WORKSPACE/artifacts/camera" \
+            --uf-cam-shots
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          report = json.loads(Path("artifacts/camera/camera_gui_report.json").read_text())
+          print(json.dumps(report, indent=2))
+          if report.get("head") != os.environ["UF_SOURCE_SHA"]:
+              raise SystemExit("Camera report HEAD does not match checked out source.")
+          if not report.get("total") or report.get("failures"):
+              raise SystemExit("Camera control regression failed.")
+          PY
+
+      - name: Run actual GUI interactions at 1280x720
+        shell: bash
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/hud/1280x720
+          xvfb-run -a -s "-screen 0 1600x900x24" godot \
+            --path source/godot --resolution 1280x720 --rendering-method gl_compatibility \
+            res://scenes/dev/player_hud_test.tscn -- \
+            --uf-hud-mode=full \
+            --uf-hud-window=1280x720 \
+            --uf-hud-shot-prefix="$GITHUB_WORKSPACE/artifacts/hud/1280x720/"
+          for shot in issue50_automatic_work_moving.png issue50_selected_before_move.png issue50_manual_moving.png issue50_manual_move_idle.png; do
+            test -s "artifacts/hud/1280x720/$shot"
+          done
+
+      - name: Run responsive HUD interactions at 900x600
+        shell: bash
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/hud/900x600
+          xvfb-run -a -s "-screen 0 1600x900x24" godot \
+            --path source/godot --resolution 900x600 --rendering-method gl_compatibility \
+            res://scenes/dev/player_hud_test.tscn -- \
+            --uf-hud-mode=full \
+            --uf-hud-window=900x600 \
+            --uf-hud-shot-prefix="$GITHUB_WORKSPACE/artifacts/hud/900x600/"
+          for shot in issue50_automatic_work_moving.png issue50_selected_before_move.png issue50_manual_moving.png issue50_manual_move_idle.png; do
+            test -s "artifacts/hud/900x600/$shot"
+          done
+
+      - name: Upload UX-02C GUI and input evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ux-02c-inputmap-regression-${{ github.run_id }}
+          path: artifacts/**
+          if-no-files-found: warn
+          retention-days: 30
