@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: ${{ inputs.source_ref || 'feat/ux-02c-inputmap-controls' }}
+          ref: 3d1b1dee5784b81adb3d01ffec392ffdf8289c1d
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
@@ -178,7 +178,7 @@ jobs:
             product = "Unbroken Frontier"
             target = "Windows x86_64"
             godot = "4.7.2.stable"
-            source_ref = "${{ inputs.source_ref }}"
+            source_ref = "3d1b1dee5784b81adb3d01ffec392ffdf8289c1d"
             source_commit = $env:SOURCE_COMMIT
             ci_repository = "Love-DC/CI"
             ci_run_id = "${{ github.run_id }}"
@@ -223,7 +223,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: ${{ inputs.source_ref || 'feat/ux-02c-inputmap-controls' }}
+          ref: 3d1b1dee5784b81adb3d01ffec392ffdf8289c1d
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
@@ -459,7 +459,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: ${{ inputs.source_ref || 'feat/ux-02c-inputmap-controls' }}
+          ref: 3d1b1dee5784b81adb3d01ffec392ffdf8289c1d
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
