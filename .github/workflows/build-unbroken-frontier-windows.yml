@@ -1,6 +1,9 @@
 name: Build Unbroken Frontier (Windows x64)
 
 on:
+  push:
+    branches:
+      - test/ux-02c-inputmap-controls
   workflow_dispatch:
     inputs:
       source_ref:
@@ -34,7 +37,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: ${{ inputs.source_ref }}
+          ref: ${{ inputs.source_ref || 'feat/ux-02c-inputmap-controls' }}
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
@@ -218,7 +221,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: ${{ inputs.source_ref }}
+          ref: ${{ inputs.source_ref || 'feat/ux-02c-inputmap-controls' }}
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
@@ -453,7 +456,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: ${{ inputs.source_ref }}
+          ref: ${{ inputs.source_ref || 'feat/ux-02c-inputmap-controls' }}
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
