@@ -9,7 +9,7 @@ on:
       source_ref:
         description: "Exact Love-DC/Unbroken-Frontier branch, tag or commit to validate"
         required: true
-        default: "31bbe59cc21138eb9934a4e8bd817c0651e8b292"
+        default: "c0bb84fb8dacf1b0ea8323dd0165b5dc54a35876"
         type: string
 
 permissions:
@@ -28,7 +28,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: ${{ inputs.source_ref || '31bbe59cc21138eb9934a4e8bd817c0651e8b292' }}
+          ref: ${{ inputs.source_ref || 'c0bb84fb8dacf1b0ea8323dd0165b5dc54a35876' }}
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
