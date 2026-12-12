@@ -1,0 +1,210 @@
+name: Build Unbroken Frontier (Windows x64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Private Unbroken-Frontier branch, tag, or commit"
+        required: true
+        default: "main"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Export and smoke-test Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout CI configuration
+        uses: actions/checkout@v4
+
+      - name: Check private-source credential
+        shell: pwsh
+        env:
+          UF_SOURCE_TOKEN: ${{ secrets.UF_SOURCE_TOKEN }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:UF_SOURCE_TOKEN)) {
+            throw "Missing UF_SOURCE_TOKEN. Add a fine-grained token with Contents: Read-only access to Love-DC/Unbroken-Frontier in this repository's Actions secrets."
+          }
+
+      - name: Checkout private game source
+        uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: ${{ inputs.source_ref }}
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Prepare Windows export preset
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $project = Join-Path $env:GITHUB_WORKSPACE "source/godot"
+          if (-not (Test-Path (Join-Path $project "project.godot"))) {
+            throw "The selected source ref does not contain godot/project.godot."
+          }
+          Copy-Item (Join-Path $env:GITHUB_WORKSPACE "config/windows-export-presets.cfg") (Join-Path $project "export_presets.cfg") -Force
+          New-Item -ItemType Directory -Force (Join-Path $env:GITHUB_WORKSPACE "artifacts/logs") | Out-Null
+
+      - name: Install Godot 4.7.2 and Windows export templates
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "4.7.2-stable"
+          $workDir = Join-Path $env:RUNNER_TEMP "godot-4.7.2"
+          $editorDir = Join-Path $workDir "editor"
+          $templateDir = Join-Path $workDir "templates"
+          New-Item -ItemType Directory -Force $editorDir, $templateDir | Out-Null
+
+          $editorZip = Join-Path $workDir "godot-win64.zip"
+          $editorName = "Godot_v" + $version + "_win64.exe.zip"
+          $editorUrl = "https://github.com/godotengine/godot/releases/download/" + $version + "/" + $editorName
+          Invoke-WebRequest -Uri $editorUrl -OutFile $editorZip
+          Expand-Archive -LiteralPath $editorZip -DestinationPath $editorDir -Force
+          $godot = Join-Path $editorDir ("Godot_v" + $version + "_win64.exe")
+          if (-not (Test-Path $godot)) {
+            throw "Godot 4.7.2 editor was not extracted."
+          }
+
+          $templateArchive = Join-Path $workDir "godot-export-templates.tpz"
+          $templateZip = Join-Path $workDir "godot-export-templates.zip"
+          $templateName = "Godot_v" + $version + "_export_templates.tpz"
+          $templateUrl = "https://github.com/godotengine/godot/releases/download/" + $version + "/" + $templateName
+          Invoke-WebRequest -Uri $templateUrl -OutFile $templateArchive
+          Copy-Item $templateArchive $templateZip -Force
+          Expand-Archive -LiteralPath $templateZip -DestinationPath $templateDir -Force
+
+          $installedTemplates = Join-Path $env:APPDATA "Godot/export_templates/4.7.2.stable"
+          New-Item -ItemType Directory -Force $installedTemplates | Out-Null
+          $templateFiles = Join-Path $templateDir "templates"
+          $releaseTemplate = Join-Path $templateFiles "windows_release_x86_64.exe"
+          if (-not (Test-Path $releaseTemplate)) {
+            throw "Godot 4.7.2 Windows x86_64 release template is missing."
+          }
+          Copy-Item (Join-Path $templateFiles "*") $installedTemplates -Recurse -Force
+
+          $versionOutput = & $godot --headless --version 2>&1 | Out-String
+          Write-Output $versionOutput
+          if ($versionOutput -notmatch "4\.7\.2\.stable") {
+            throw "Expected Godot 4.7.2 stable, received: $versionOutput"
+          }
+          "GODOT_EDITOR=$godot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Import project resources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $project = Join-Path $env:GITHUB_WORKSPACE "source/godot"
+          $log = Join-Path $env:GITHUB_WORKSPACE "artifacts/logs/import.log"
+          & $env:GODOT_EDITOR --headless --editor --path $project --import --quit 2>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) {
+            throw "Godot 4.7.2 resource import failed with exit code $LASTEXITCODE."
+          }
+
+      - name: Export Windows x86_64 executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $project = Join-Path $env:GITHUB_WORKSPACE "source/godot"
+          $artifactDir = Join-Path $env:GITHUB_WORKSPACE "artifacts"
+          $executable = Join-Path $artifactDir "Unbroken-Frontier.exe"
+          $log = Join-Path $artifactDir "logs/export.log"
+
+          & $env:GODOT_EDITOR --headless --path $project --export-release "Windows Desktop" $executable 2>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) {
+            throw "Windows x86_64 export failed with exit code $LASTEXITCODE."
+          }
+          if (-not (Test-Path $executable)) {
+            throw "Export completed without creating Unbroken-Frontier.exe."
+          }
+          $length = (Get-Item $executable).Length
+          if ($length -lt 1MB) {
+            throw "Exported executable is unexpectedly small ($length bytes)."
+          }
+
+          $stream = [System.IO.File]::OpenRead($executable)
+          try {
+            $reader = [System.IO.BinaryReader]::new($stream)
+            $stream.Position = 0
+            $dosSignature = [System.Text.Encoding]::ASCII.GetString($reader.ReadBytes(2))
+            if ($dosSignature -ne "MZ") {
+              throw "Export is not a Windows PE executable (MZ header missing)."
+            }
+            $stream.Position = 0x3C
+            $peOffset = $reader.ReadInt32()
+            $stream.Position = $peOffset
+            $peBytes = $reader.ReadBytes(4)
+            $machine = $reader.ReadUInt16()
+            if ($peBytes[0] -ne 0x50 -or $peBytes[1] -ne 0x45 -or $peBytes[2] -ne 0 -or $peBytes[3] -ne 0 -or $machine -ne 0x8664) {
+              throw ("Expected a valid Windows x86_64 PE image; machine=0x{0:X4}" -f $machine)
+            }
+            Write-Output ("Verified Windows x86_64 PE executable: {0} bytes" -f $length)
+          }
+          finally {
+            $stream.Dispose()
+          }
+
+          $sourceCommit = (& git -C (Join-Path $env:GITHUB_WORKSPACE "source") rev-parse HEAD).Trim()
+          "SOURCE_COMMIT=$sourceCommit" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Launch exported executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $executable = Join-Path $env:GITHUB_WORKSPACE "artifacts/Unbroken-Frontier.exe"
+          $log = Join-Path $env:GITHUB_WORKSPACE "artifacts/logs/runtime-smoke.log"
+          & $executable --headless --quit-after 10 2>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) {
+            throw "The exported Windows executable failed its headless startup smoke test (exit code $LASTEXITCODE)."
+          }
+
+      - name: Write build metadata and package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $artifactDir = Join-Path $env:GITHUB_WORKSPACE "artifacts"
+          $executable = Join-Path $artifactDir "Unbroken-Frontier.exe"
+          $buildInfoPath = Join-Path $artifactDir "BUILD_INFO.json"
+          $buildInfo = @{
+            product = "Unbroken Frontier"
+            target = "Windows x86_64"
+            godot = "4.7.2.stable"
+            source_ref = "${{ inputs.source_ref }}"
+            source_commit = $env:SOURCE_COMMIT
+            ci_repository = "Love-DC/CI"
+            ci_run_id = "${{ github.run_id }}"
+            built_at_utc = (Get-Date).ToUniversalTime().ToString("o")
+            executable_bytes = (Get-Item $executable).Length
+            pe_architecture_verified = $true
+            windows_runtime_smoke = "passed"
+            code_signed = $false
+          }
+          $buildInfo | ConvertTo-Json -Depth 4 | Set-Content -Path $buildInfoPath -Encoding utf8
+          Copy-Item (Join-Path $env:GITHUB_WORKSPACE "PLAYABLE_BUILD_README.md") (Join-Path $artifactDir "README.md") -Force
+
+          $archive = Join-Path $artifactDir "Unbroken-Frontier-win64.zip"
+          Compress-Archive -Path $executable, $buildInfoPath, (Join-Path $artifactDir "README.md") -DestinationPath $archive -Force
+          Get-Item $executable, $archive | Format-Table Name, Length
+
+      - name: Upload Windows x64 playable build
+        uses: actions/upload-artifact@v4
+        with:
+          name: Unbroken-Frontier-win64-${{ github.run_id }}
+          path: artifacts/Unbroken-Frontier-win64.zip
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Unbroken-Frontier-build-logs-${{ github.run_id }}
+          path: artifacts/logs/**
+          if-no-files-found: ignore
+          retention-days: 30
