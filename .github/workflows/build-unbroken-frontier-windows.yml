@@ -178,7 +178,7 @@ jobs:
             product = "Unbroken Frontier"
             target = "Windows x86_64"
             godot = "4.7.2.stable"
-            source_ref = "3d1b1dee5784b81adb3d01ffec392ffdf8289c1d"
+            source_ref = "${{ inputs.source_ref || 'main' }}"
             source_commit = $env:SOURCE_COMMIT
             ci_repository = "Love-DC/CI"
             ci_run_id = "${{ github.run_id }}"
