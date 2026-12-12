@@ -1,0 +1,79 @@
+name: Validate PowerGrid Evaluator
+
+on:
+  push:
+    branches:
+      - test/issue-10-power-grid
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Exact Love-DC/Unbroken-Frontier branch, tag or commit to validate"
+        required: true
+        default: "31bbe59cc21138eb9934a4e8bd817c0651e8b292"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  power-grid:
+    name: Godot 4.7.2 PowerGrid topology and validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout CI configuration
+        uses: actions/checkout@v4
+
+      - name: Checkout private game source
+        uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: ${{ inputs.source_ref || '31bbe59cc21138eb9934a4e8bd817c0651e8b292' }}
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install Godot 4.7.2
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 \
+            "https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip" \
+            -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          sudo install /tmp/godot/Godot_v4.7.2-stable_linux.x86_64 /usr/local/bin/godot
+          godot --version
+          echo "UF_SOURCE_SHA=$(git -C source rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - name: Import Godot project resources
+        shell: bash
+        run: godot --headless --editor --path source/godot --import --quit
+
+      - name: Run PowerGrid regression suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/power-grid
+          set +e
+          godot --headless --path source/godot res://scenes/dev/power_grid_test.tscn -- \
+            --uf-suite-id=power-grid --uf-source-head="$UF_SOURCE_SHA" \
+            2>&1 | tee artifacts/power-grid/power-grid.log
+          status=${PIPESTATUS[0]}
+          set -e
+          grep -F "[UF_SUITE_RESULT] suite=power-grid" artifacts/power-grid/power-grid.log
+          grep -F "failed=0 ok=true" artifacts/power-grid/power-grid.log
+          if [ "$status" -ne 0 ]; then
+            echo "PowerGrid regression exited with $status."
+            exit "$status"
+          fi
+          echo "$UF_SOURCE_SHA" > artifacts/power-grid/source-head.txt
+
+      - name: Upload PowerGrid regression evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: power-grid-regression-${{ github.run_id }}
+          path: artifacts/power-grid/**
+          if-no-files-found: warn
+          retention-days: 30
