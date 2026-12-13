@@ -91,9 +91,20 @@ jobs:
             integration_status=1
           fi
 
+          building_status=0
+          godot --headless --path source/godot res://scenes/dev/building_research_test.tscn -- \
+            --uf-suite-id=building-research \
+            2>&1 | tee artifacts/power-grid/building-research.log
+          building_status=${PIPESTATUS[0]}
+          if ! grep -Fq "[UF_SUITE_RESULT] suite=building-research" artifacts/power-grid/building-research.log \
+              || ! grep -Fq "failed=0 ok=true" artifacts/power-grid/building-research.log; then
+            building_status=1
+          fi
+
           echo "PowerGrid unit exit: $unit_status"
           echo "PowerGrid integration exit: $integration_status"
-          if [ "$unit_status" -ne 0 ] || [ "$integration_status" -ne 0 ]; then
+          echo "Building/research regression exit: $building_status"
+          if [ "$unit_status" -ne 0 ] || [ "$integration_status" -ne 0 ] || [ "$building_status" -ne 0 ]; then
             echo "PowerGrid validation failed."
             exit 1
           fi
