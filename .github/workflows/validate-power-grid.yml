@@ -1,0 +1,119 @@
+name: Validate PowerGrid Runtime and Integration
+
+on:
+  push:
+    branches:
+      - test/issue-10-power-grid
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Exact Love-DC/Unbroken-Frontier branch, tag or commit to validate"
+        required: true
+        default: "8483ff49b0cdd72f7cefc3c0a123f240e2053d93"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  power-grid:
+    name: Godot 4.7.2 PowerGrid unit and integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout CI configuration
+        uses: actions/checkout@v4
+
+      - name: Checkout private game source
+        uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: ${{ inputs.source_ref || '8483ff49b0cdd72f7cefc3c0a123f240e2053d93' }}
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install Godot 4.7.2
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 \
+            "https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip" \
+            -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          sudo install /tmp/godot/Godot_v4.7.2-stable_linux.x86_64 /usr/local/bin/godot
+          godot --version
+          source_sha="$(git -C source rev-parse HEAD)"
+          echo "UF_SOURCE_SHA=$source_sha" >> "$GITHUB_ENV"
+          echo "Checked out Unbroken Frontier source: $source_sha"
+          mkdir -p artifacts/power-grid
+          printf '%s\n' "$source_sha" > artifacts/power-grid/source-head.txt
+
+      - name: Import Godot project resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          godot --headless --editor --path source/godot --import --quit \
+            2>&1 | tee artifacts/power-grid/import.log
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -ne 0 ]; then
+            echo "Godot resource import exited with $status."
+            exit "$status"
+          fi
+
+      - name: Run PowerGrid unit and integration suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          unit_status=0
+          integration_status=0
+
+          set +e
+          godot --headless --path source/godot \
+            --script res://scripts/world/test_power_grid.gd \
+            2>&1 | tee artifacts/power-grid/unit.log
+          unit_status=${PIPESTATUS[0]}
+          godot --headless --path source/godot \
+            --script res://scripts/world/test_power_grid_integration.gd \
+            2>&1 | tee artifacts/power-grid/integration.log
+          integration_status=${PIPESTATUS[0]}
+          set -e
+
+          if ! grep -Fq "[POWER_GRID_RESULT]" artifacts/power-grid/unit.log \
+              || ! grep -Fq "failures=0 ok=true" artifacts/power-grid/unit.log; then
+            unit_status=1
+          fi
+          if ! grep -Fq "[POWER_GRID_INTEGRATION_RESULT]" artifacts/power-grid/integration.log \
+              || ! grep -Fq "failures=0 ok=true" artifacts/power-grid/integration.log; then
+            integration_status=1
+          fi
+
+          building_status=0
+          godot --headless --path source/godot res://scenes/dev/building_research_test.tscn -- \
+            --uf-suite-id=building-research \
+            2>&1 | tee artifacts/power-grid/building-research.log
+          building_status=${PIPESTATUS[0]}
+          if ! grep -Fq "[UF_SUITE_RESULT] suite=building-research" artifacts/power-grid/building-research.log \
+              || ! grep -Fq "failed=0 ok=true" artifacts/power-grid/building-research.log; then
+            building_status=1
+          fi
+
+          echo "PowerGrid unit exit: $unit_status"
+          echo "PowerGrid integration exit: $integration_status"
+          echo "Building/research regression exit: $building_status"
+          if [ "$unit_status" -ne 0 ] || [ "$integration_status" -ne 0 ] || [ "$building_status" -ne 0 ]; then
+            echo "PowerGrid validation failed."
+            exit 1
+          fi
+
+      - name: Upload PowerGrid regression evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: power-grid-regression-${{ github.run_id }}
+          path: artifacts/power-grid/**
+          if-no-files-found: warn
+          retention-days: 30
