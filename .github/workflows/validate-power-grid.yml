@@ -28,8 +28,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: \${{ inputs.source_ref || '8483ff49b0cdd72f7cefc3c0a123f240e2053d93' }}
-          token: \${{ secrets.UF_SOURCE_TOKEN }}
+          ref: ${{ inputs.source_ref || '8483ff49b0cdd72f7cefc3c0a123f240e2053d93' }}
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
           persist-credentials: false
@@ -57,7 +57,7 @@ jobs:
           set +e
           godot --headless --editor --path source/godot --import --quit \
             2>&1 | tee artifacts/power-grid/import.log
-          status=\${PIPESTATUS[0]}
+          status=${PIPESTATUS[0]}
           set -e
           if [ "$status" -ne 0 ]; then
             echo "Godot resource import exited with $status."
@@ -75,11 +75,11 @@ jobs:
           godot --headless --path source/godot \
             --script res://scripts/world/test_power_grid.gd \
             2>&1 | tee artifacts/power-grid/unit.log
-          unit_status=\${PIPESTATUS[0]}
+          unit_status=${PIPESTATUS[0]}
           godot --headless --path source/godot \
             --script res://scripts/world/test_power_grid_integration.gd \
             2>&1 | tee artifacts/power-grid/integration.log
-          integration_status=\${PIPESTATUS[0]}
+          integration_status=${PIPESTATUS[0]}
           set -e
 
           if ! grep -Fq "[POWER_GRID_RESULT]" artifacts/power-grid/unit.log \
@@ -102,7 +102,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: power-grid-regression-\${{ github.run_id }}
+          name: power-grid-regression-${{ github.run_id }}
           path: artifacts/power-grid/**
           if-no-files-found: warn
           retention-days: 30
