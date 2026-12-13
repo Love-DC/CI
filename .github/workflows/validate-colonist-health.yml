@@ -1,0 +1,101 @@
+name: Validate Colonist Health Persistence
+
+on:
+  push:
+    branches:
+      - test/issue-97-health
+
+permissions:
+  contents: read
+
+jobs:
+  colonist-health:
+    name: Godot 4.7.2 health state and runtime loop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout CI configuration
+        uses: actions/checkout@v4
+
+      - name: Checkout private game source
+        uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: 3e319e1bc184bcbcdf1d18628c8efdd6df8032f3
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install Godot 4.7.2
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 \
+            "https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip" \
+            -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          sudo install /tmp/godot/Godot_v4.7.2-stable_linux.x86_64 /usr/local/bin/godot
+          godot --version
+          source_sha="$(git -C source rev-parse HEAD)"
+          echo "UF_SOURCE_SHA=$source_sha" >> "$GITHUB_ENV"
+          echo "Checked out Unbroken Frontier source: $source_sha"
+          mkdir -p artifacts/colonist-health
+          printf '%s\n' "$source_sha" > artifacts/colonist-health/source-head.txt
+
+      - name: Import Godot project resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          godot --headless --editor --path source/godot --import --quit \
+            2>&1 | tee artifacts/colonist-health/import.log
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -ne 0 ]; then
+            echo "Godot resource import exited with $status."
+            exit "$status"
+          fi
+
+      - name: Run health state and runtime suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          state_status=0
+          loop_status=0
+
+          set +e
+          godot --headless --path source/godot \
+            --script res://scripts/world/test_health_state.gd \
+            2>&1 | tee artifacts/colonist-health/health-state.log
+          state_status=${PIPESTATUS[0]}
+
+          godot --headless --path source/godot res://scenes/dev/health_loop_test.tscn \
+            2>&1 | tee artifacts/colonist-health/health-loop.log
+          loop_status=${PIPESTATUS[0]}
+          set -e
+
+          if ! grep -Fq "[HEALTH_STATE_RESULT]" artifacts/colonist-health/health-state.log \
+              || ! grep -Fq "failed=0 ok=true" artifacts/colonist-health/health-state.log; then
+            state_status=1
+          fi
+          if ! grep -Fq "[HEALTH_LOOP_RESULT]" artifacts/colonist-health/health-loop.log \
+              || ! grep -Fq "failed=0 ok=true" artifacts/colonist-health/health-loop.log; then
+            loop_status=1
+          fi
+
+          echo "Health state suite exit: $state_status"
+          echo "Health runtime suite exit: $loop_status"
+          if [ "$state_status" -ne 0 ] || [ "$loop_status" -ne 0 ]; then
+            echo "Colonist health validation failed."
+            exit 1
+          fi
+
+      - name: Upload colonist health evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: colonist-health-regression-${{ github.run_id }}
+          path: artifacts/colonist-health/**
+          if-no-files-found: warn
+          retention-days: 30
