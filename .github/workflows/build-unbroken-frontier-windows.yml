@@ -465,7 +465,7 @@ jobs:
               return "$code"
             fi
           }
-          run_suite building_research res://scenes/dev/building_research_test.tscn --uf-02c-mode=full
+          run_suite building_research res://scenes/dev/building_research_test.tscn --uf-02c-mode=full --uf-save-slot=mvp02c_a
           run_suite storage res://scenes/dev/storage_test.tscn --uf-storage-mode=full
           run_suite production res://scenes/dev/production_test.tscn --uf-production-mode=full
 
