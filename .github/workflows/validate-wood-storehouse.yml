@@ -21,7 +21,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: 75f74576c47c09733296b25a777a8cb248d6b951
+          ref: 8713d50c9d0ba668d31a85a917a0a8260ee522fa
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
