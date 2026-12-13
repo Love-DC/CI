@@ -1,0 +1,102 @@
+name: Validate Wood Storehouse Runtime
+
+on:
+  push:
+    branches:
+      - test/issue-55-storehouse
+
+permissions:
+  contents: read
+
+jobs:
+  wood-storehouse:
+    name: Godot 4.7.2 storage and production loop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout CI configuration
+        uses: actions/checkout@v4
+
+      - name: Checkout private game source
+        uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: 75f74576c47c09733296b25a777a8cb248d6b951
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install Godot 4.7.2
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 \
+            "https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip" \
+            -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          sudo install /tmp/godot/Godot_v4.7.2-stable_linux.x86_64 /usr/local/bin/godot
+          godot --version
+          source_sha="$(git -C source rev-parse HEAD)"
+          echo "UF_SOURCE_SHA=$source_sha" >> "$GITHUB_ENV"
+          echo "Checked out Unbroken Frontier source: $source_sha"
+          mkdir -p artifacts/wood-storehouse
+          printf '%s\n' "$source_sha" > artifacts/wood-storehouse/source-head.txt
+
+      - name: Import Godot project resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          godot --headless --editor --path source/godot --import --quit \
+            2>&1 | tee artifacts/wood-storehouse/import.log
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -ne 0 ]; then
+            echo "Godot resource import exited with $status."
+            exit "$status"
+          fi
+
+      - name: Run storage and production full suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          storage_status=0
+          production_status=0
+
+          set +e
+          godot --headless --path source/godot res://scenes/dev/storage_test.tscn -- \
+            --uf-suite-id=storage --uf-storage-mode=full \
+            2>&1 | tee artifacts/wood-storehouse/storage.log
+          storage_status=${PIPESTATUS[0]}
+
+          godot --headless --path source/godot res://scenes/dev/production_test.tscn -- \
+            --uf-suite-id=production --uf-production-mode=full \
+            2>&1 | tee artifacts/wood-storehouse/production.log
+          production_status=${PIPESTATUS[0]}
+          set -e
+
+          if ! grep -Fq "[UF_SUITE_RESULT] suite=storage" artifacts/wood-storehouse/storage.log \
+              || ! grep -Fq "failed=0 ok=true" artifacts/wood-storehouse/storage.log; then
+            storage_status=1
+          fi
+          if ! grep -Fq "[UF_SUITE_RESULT] suite=production" artifacts/wood-storehouse/production.log \
+              || ! grep -Fq "failed=0 ok=true" artifacts/wood-storehouse/production.log; then
+            production_status=1
+          fi
+
+          echo "Storage suite exit: $storage_status"
+          echo "Production suite exit: $production_status"
+          if [ "$storage_status" -ne 0 ] || [ "$production_status" -ne 0 ]; then
+            echo "Wood storehouse validation failed."
+            exit 1
+          fi
+
+      - name: Upload wood storehouse evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wood-storehouse-regression-${{ github.run_id }}
+          path: artifacts/wood-storehouse/**
+          if-no-files-found: warn
+          retention-days: 30
