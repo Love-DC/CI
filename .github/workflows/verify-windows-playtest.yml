@@ -1,0 +1,85 @@
+name: Verify private Windows playtest packaging
+on:
+  push:
+    branches: [test/windows-playtest-packaging]
+    paths: [.github/workflows/verify-windows-playtest.yml]
+permissions:
+  contents: read
+jobs:
+  packaged-startup:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout approved private source read-only
+        uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: d846de792835f5135106b62ead76b80d44f7e0ec
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install Godot 4.7.2 and Windows export templates
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "4.7.2-stable"
+          $workDir = Join-Path $env:RUNNER_TEMP "godot-4.7.2"
+          $editorDir = Join-Path $workDir "editor"
+          $templateDir = Join-Path $workDir "templates"
+          New-Item -ItemType Directory -Force $editorDir, $templateDir | Out-Null
+
+          $editorZip = Join-Path $workDir "godot-win64.zip"
+          $editorName = "Godot_v" + $version + "_win64.exe.zip"
+          $editorUrl = "https://github.com/godotengine/godot/releases/download/" + $version + "/" + $editorName
+          Invoke-WebRequest -Uri $editorUrl -OutFile $editorZip
+          Expand-Archive -LiteralPath $editorZip -DestinationPath $editorDir -Force
+          $godot = Join-Path $editorDir ("Godot_v" + $version + "_win64_console.exe")
+          if (-not (Test-Path $godot)) {
+            throw "Godot 4.7.2 editor was not extracted."
+          }
+
+          $templateArchive = Join-Path $workDir "godot-export-templates.tpz"
+          $templateZip = Join-Path $workDir "godot-export-templates.zip"
+          $templateName = "Godot_v" + $version + "_export_templates.tpz"
+          $templateUrl = "https://github.com/godotengine/godot/releases/download/" + $version + "/" + $templateName
+          Invoke-WebRequest -Uri $templateUrl -OutFile $templateArchive
+          Copy-Item $templateArchive $templateZip -Force
+          Expand-Archive -LiteralPath $templateZip -DestinationPath $templateDir -Force
+
+          $installedTemplates = Join-Path $env:APPDATA "Godot/export_templates/4.7.2.stable"
+          New-Item -ItemType Directory -Force $installedTemplates | Out-Null
+          $templateFiles = Join-Path $templateDir "templates"
+          $releaseTemplate = Join-Path $templateFiles "windows_release_x86_64.exe"
+          if (-not (Test-Path $releaseTemplate)) {
+            throw "Godot 4.7.2 Windows x86_64 release template is missing."
+          }
+          Copy-Item (Join-Path $templateFiles "*") $installedTemplates -Recurse -Force
+
+          $versionOutput = & $godot --headless --version 2>&1 | Out-String
+          Write-Output $versionOutput
+          if ($versionOutput -notmatch "4\.7\.2\.stable") {
+            throw "Expected Godot 4.7.2 stable, received: $versionOutput"
+          }
+          "GODOT_EDITOR=$godot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Verify exported Windows ZIP privately on the runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $source = Join-Path $env:GITHUB_WORKSPACE "source"
+          $actual = (& git -C $source rev-parse HEAD).Trim()
+          if ($actual -ne "d846de792835f5135106b62ead76b80d44f7e0ec") { throw 'Unexpected game revision.' }
+          $privateLog = Join-Path $env:RUNNER_TEMP "packaging.log"
+          $ProgressPreference = 'SilentlyContinue'
+          $pwsh = (Get-Process -Id $PID).Path
+          & $pwsh -NoProfile -File (Join-Path $source "tools/build-windows.ps1") -Godot $env:GODOT_EDITOR *> $privateLog
+          if ($LASTEXITCODE -ne 0) { throw 'Private packaging or executable-startup check failed.' }
+          $zip = @(Get-ChildItem (Join-Path $source '.uf-tmp') -Recurse -File -Filter 'UnbrokenFrontier-windows-*.zip')
+          if ($zip.Count -ne 1) { throw 'Expected one validated ZIP.' }
+          $checksum = ((Get-Content -LiteralPath ($zip[0].FullName + '.sha256') -Raw) -split '\s+')[0]
+          if ($checksum -ne (Get-FileHash -LiteralPath $zip[0].FullName -Algorithm SHA256).Hash) {
+            throw 'ZIP checksum mismatch.'
+          }
+          Write-Output "Verified Windows x64 export and extracted-executable startup for $actual."
