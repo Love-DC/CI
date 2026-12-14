@@ -75,7 +75,21 @@ jobs:
           $ProgressPreference = 'SilentlyContinue'
           $pwsh = (Get-Process -Id $PID).Path
           & $pwsh -NoProfile -File (Join-Path $source "tools/build-windows.ps1") -Godot $env:GODOT_EDITOR *> $privateLog
-          if ($LASTEXITCODE -ne 0) { throw 'Private packaging or executable-startup check failed.' }
+          if ($LASTEXITCODE -ne 0) {
+            $log = Get-Content -LiteralPath $privateLog -Raw
+            $stage = switch -Regex ($log) {
+              'clean Git worktree' { 'worktree-cleanliness'; break }
+              'Expected Godot 4\.7\.2 stable' { 'engine-version'; break }
+              'Godot import (failed|logged errors)' { 'godot-import'; break }
+              'Godot export (failed|logged errors)' { 'windows-export'; break }
+              'Missing or empty output' { 'exe-or-pck-missing'; break }
+              'not a Windows|Invalid Windows PE' { 'pe-validation'; break }
+              'Missing or changed file after extracting' { 'zip-integrity'; break }
+              'did not exit within|exited with code|did not produce a clean' { 'extracted-exe-startup'; break }
+              default { 'unclassified' }
+            }
+            throw "Private check failed at stage: $stage. No private logs or binaries were uploaded."
+          }
           $zip = @(Get-ChildItem (Join-Path $source '.uf-tmp') -Recurse -File -Filter 'UnbrokenFrontier-windows-*.zip')
           if ($zip.Count -ne 1) { throw 'Expected one validated ZIP.' }
           $checksum = ((Get-Content -LiteralPath ($zip[0].FullName + '.sha256') -Raw) -split '\s+')[0]
