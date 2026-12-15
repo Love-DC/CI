@@ -81,9 +81,17 @@ jobs:
                               command = ["xvfb-run","-a","-s","-screen 0 1600x900x24","godot","--path",project,"--resolution","1280x720","--rendering-method","gl_compatibility"]
                           result = subprocess.run(command+args, env=env, stdout=f, stderr=subprocess.STDOUT, timeout=360)
                   except subprocess.TimeoutExpired:
+                      result = subprocess.CompletedProcess([],124)
                       print(f"{name}: timeout", flush=True)
-                      return False
                   lines = log.read_text(errors="replace").splitlines()
+                  # Emit only fixed stage indices and aggregate counts; never raw private logs.
+                  if name == "industrial-materials":
+                      stages = ("industrial_materials_world","industrial_materials_facilities","industrial_partial_stock","industrial_partial_order","industrial_insufficient_stock_no_candidate","industrial_insufficient_stock_status","industrial_ore_physical_input","industrial_ore_hauled","industrial_smelter_has_finite_order","industrial_smelter_order","industrial_two_ingots_from_four_ore","industrial_ingots_hauled","industrial_reinforced_blueprint","industrial_wood_bill_physical_input","industrial_reinforced_built","industrial_reinforced_capacity","industrial_reinforced_receives_minerals","industrial_extra_ore_conserved","industrial_save_reload","industrial_reloaded_buildings_and_stock")
+                      for i, stage in enumerate(stages,1):
+                          for verdict in ("PASS","FAIL"):
+                              if any(line.startswith("["+verdict+"] "+stage+" ") for line in lines):
+                                  print(f"industry stage {i}: {verdict.lower()}",flush=True)
+                  print(f"{name}: pass_lines={sum(line.startswith('[PASS] ') for line in lines)} fail_lines={sum(line.startswith('[FAIL] ') for line in lines)} script_errors={sum(line.startswith('SCRIPT ERROR:') for line in lines)}",flush=True)
                   fatal = [line for line in lines if line.startswith(("ERROR:", "SCRIPT ERROR:")) and not re.match(r"^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )",line)]
                   if expected_failure is not None and any("[PASS] failed_pre_adoption_load_preserves_player_clock " in line for line in lines) and fatal.count(expected_failure) == 1:
                       fatal.remove(expected_failure)
@@ -123,9 +131,10 @@ jobs:
           elif profile == "industry":
               for name, scene, flags in (
                   ("industrial-materials","production_test",["--uf-production-mode=industrial_materials"]),
+                  ("building-registry","building_research_test",["--uf-02c-mode=registry"]),
                   ("building-research","building_research_test",[])):
                   marker = r"\[UF_SUITE_RESULT\] suite="+name+r" total=([1-9]\d*) passed=\1 failed=0 ok=true"
-                  results.append(run(name,["--fixed-fps","30","res://scenes/dev/"+scene+".tscn","--","--uf-suite-id="+name]+flags,marker))
+                  results.append(run(name,["--fixed-fps","30","--quit-after","60000","res://scenes/dev/"+scene+".tscn","--","--uf-suite-id="+name]+flags,marker))
           elif profile == "entry":
               # Use one isolated home for both independent Godot processes.
               # Keep raw logs and screenshots on the disposable runner.
