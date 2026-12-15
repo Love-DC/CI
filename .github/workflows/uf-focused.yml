@@ -95,7 +95,7 @@ jobs:
                           command = base
                           if window:
                               env["LIBGL_ALWAYS_SOFTWARE"] = "1"
-                              command = ["xvfb-run","-a","-s","-screen 0 1600x900x24","godot","--path",project,"--resolution","1280x720","--rendering-method","gl_compatibility"]
+                              command = ["xvfb-run","-a","-s","-screen 0 1600x900x24","godot","--path",project,"--resolution","1280x720","--rendering-method","gl_compatibility","--audio-driver","Dummy"]
                           result = subprocess.run(command+args, env=env, stdout=f, stderr=subprocess.STDOUT, timeout=360)
                   except subprocess.TimeoutExpired:
                       result = subprocess.CompletedProcess([],124)
@@ -163,7 +163,7 @@ jobs:
                       ("entry-smoke", ("01_main_menu","02_colony_world_from_menu","03_workshop_blueprint_placed","04_workshop_completed","05_production_context_menu","06_worker_carrying_log","07_plank_on_the_ground","08_plank_in_storage")),
                       ("entry-load-smoke", ("09_saved_colony_after_new_process_load",))):
                       prefix = temp+"/"+mode+"_"
-                      cmd = ["xvfb-run","-a","-s","-screen 0 1600x900x24","godot","--path",project,"--resolution","1280x720","--rendering-method","gl_compatibility","--","--uf-"+mode,"--uf-entry-shot-prefix="+prefix]
+                      cmd = ["xvfb-run","-a","-s","-screen 0 1600x900x24","godot","--path",project,"--resolution","1280x720","--rendering-method","gl_compatibility","--audio-driver","Dummy","--","--uf-"+mode,"--uf-entry-shot-prefix="+prefix]
                       log = Path(temp)/(mode+".log")
                       try:
                           with log.open("wb") as out:
