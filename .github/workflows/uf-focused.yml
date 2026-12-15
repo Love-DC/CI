@@ -1,0 +1,105 @@
+name: UF focused regression
+on:
+  push:
+    branches: [main, ci/uf-focused]
+    paths:
+      - 'requests/uf-focused.json'
+permissions:
+  contents: read
+concurrency:
+  group: uf-focused-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate fixed request
+        id: request
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, re, os
+          from pathlib import Path
+          request = json.loads(Path("requests/uf-focused.json").read_text())
+          sha = request.get("source_sha", "")
+          profile = request.get("profile", "")
+          if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+              raise SystemExit("Expected an exact source commit SHA")
+          if profile not in ("food", "hud", "identity"):
+              raise SystemExit("Unsupported test profile")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"sha={sha}\nprofile={profile}\n")
+          PY
+      - name: Checkout approved private source read-only
+        uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: ${{ steps.request.outputs.sha }}
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Install Godot 4.7.2
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 "https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip" -o "$RUNNER_TEMP/godot.zip"
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
+          sudo install "$RUNNER_TEMP/godot/Godot_v4.7.2-stable_linux.x86_64" /usr/local/bin/godot
+          godot --version
+      - name: Run focused tests without public source or artifact upload
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ steps.request.outputs.sha }}
+          PROFILE: ${{ steps.request.outputs.profile }}
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = "$EXPECTED_SHA"
+          echo "source=$EXPECTED_SHA profile=$PROFILE"
+          python3 - <<'PY'
+          import os, re, subprocess, tempfile
+          from pathlib import Path
+
+          project = str(Path("source/godot").resolve())
+          base = ["godot", "--headless", "--path", project]
+          profile = os.environ["PROFILE"]
+          def run(name, args, marker=None, expected_failure=None):
+              with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as temp:
+                  env = dict(os.environ, HOME=temp, XDG_DATA_HOME=temp+"/data", XDG_CONFIG_HOME=temp+"/config")
+                  log = Path(temp)/"run.log"
+                  try:
+                      with log.open("wb") as f:
+                          result = subprocess.run(base+args, env=env, stdout=f, stderr=subprocess.STDOUT, timeout=360)
+                  except subprocess.TimeoutExpired:
+                      print(f"{name}: timeout", flush=True)
+                      return False
+                  lines = log.read_text(errors="replace").splitlines()
+                  fatal = [line for line in lines if line.startswith(("ERROR:", "SCRIPT ERROR:")) and not re.match(r"^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )",line)]
+                  if expected_failure is not None and any("[PASS] failed_pre_adoption_load_preserves_player_clock " in line for line in lines) and fatal.count(expected_failure) == 1:
+                      fatal.remove(expected_failure)
+                  matched = [re.fullmatch(marker,line) for line in lines] if marker else []
+                  totals = [int(m.group(1)) for m in matched if m]
+                  ok = result.returncode == 0 and not fatal and (marker is None or len(totals) == 1)
+                  print(f"{name}: exit={result.returncode} fatal={len(fatal)} checks={totals[0] if len(totals)==1 else 0} ok={str(ok).lower()}",flush=True)
+                  return ok
+
+          # Import and run in isolated user data directories. The imported
+          # resources are in the checked-out project, not in the user data.
+          if not run("import", ["--editor","--import","--quit"]):
+              raise SystemExit(1)
+          results = []
+          if profile == "food":
+              for mode in ("farming","growing","cooking","dining","recovery"):
+                  results.append(run(mode,["--fixed-fps","30","--quit-after","16000","res://scenes/dev/food_loop_test.tscn","--","--uf-food-mode="+mode],r"\["+mode.upper()+r"_RESULT\] total=([1-9]\d*) failed=0 ok=true"))
+          elif profile == "hud":
+              results.append(run("hud",["--quit-after","10000","res://scenes/dev/player_hud_test.tscn","--","--uf-hud-mode=full"],r"\[MVP03_HUD_RESULT\] ok=true passed=([1-9]\d*)/\1 mode=full","ERROR: [WorldSave:mvp03c_ux02b_missing_target] load failed: save file missing: user://saves/mvp03c_ux02b_missing_target/world.json"))
+              results.append(run("readability",["--quit-after","10000","res://scenes/dev/readability_test.tscn"],r"\[READ_RESULT\] ok=true passed=([1-9]\d*) failed=0 exit=0"))
+          elif profile == "identity":
+              results.append(run("identity",["--fixed-fps","30","--quit-after","16000","res://scenes/dev/work_identity_test.tscn","--","--uf-identity-mode=full"],r"\[IDENTITY_RESULT\] total=([1-9]\d*) failed=0 ok=true mode=full"))
+          if not results or not all(results):
+              raise SystemExit(1)
+          PY
