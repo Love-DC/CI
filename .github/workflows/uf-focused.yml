@@ -112,11 +112,26 @@ jobs:
                   fatal = [line for line in lines if line.startswith(("ERROR:", "SCRIPT ERROR:")) and not re.match(r"^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )",line)]
                   if expected_failure is not None and any("[PASS] failed_pre_adoption_load_preserves_player_clock " in line for line in lines) and fatal.count(expected_failure) == 1:
                       fatal.remove(expected_failure)
+                  if name == "building-research":
+                      # These two negative fixtures intentionally log one error
+                      # each. Do not exempt any other log or a failed fixture.
+                      import hashlib
+                      expected_fixtures = {
+                          "37bff641fb4553e6": ("reject_load_fails", "reject_load_names_rule", "reject_session_still_saves"),
+                          "4e5e589f8ddb942e": ("fail_save_returns_false", "fail_error_is_rename", "fail_retry_ok"),
+                      }
+                      for digest, checks in expected_fixtures.items():
+                          errors = [line for line in fatal if hashlib.sha256(line.encode()).hexdigest()[:16] == digest]
+                          if len(errors) == 1 and all(sum(line.startswith("[PASS] "+check+" ") for line in lines) == 1 for check in checks):
+                              fatal.remove(errors[0])
+                              print(f"{name}: expected negative fixture fingerprint={digest}", flush=True)
                   if fatal:
                       diagnostics(name, lines)
                   matched = [re.fullmatch(marker,line) for line in lines] if marker else []
                   totals = [int(m.group(1)) for m in matched if m]
                   ok = result.returncode == 0 and not fatal and (marker is None or len(totals) == 1)
+                  if name == "building-research":
+                      ok = ok and not any(line.startswith("[FAIL] ") for line in lines)
                   print(f"{name}: exit={result.returncode} fatal={len(fatal)} checks={totals[0] if len(totals)==1 else 0} ok={str(ok).lower()}",flush=True)
                   return ok
 
@@ -151,7 +166,7 @@ jobs:
               for name, scene, flags in (
                   ("industrial-materials","production_test",["--uf-production-mode=industrial_materials"]),
                   ("building-registry","building_research_test",["--uf-02c-mode=registry"]),
-                  ("building-research","building_research_test",[])):
+                  ("building-research","building_research_test",["--uf-save-slot=mvp02c_a"])):
                   marker = r"\[UF_SUITE_RESULT\] suite="+name+r" total=([1-9]\d*) passed=\1 failed=0 ok=true"
                   results.append(run(name,["--fixed-fps","30","--quit-after","60000","res://scenes/dev/"+scene+".tscn","--","--uf-suite-id="+name]+flags,marker))
           elif profile == "entry":
