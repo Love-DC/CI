@@ -12,7 +12,7 @@ concurrency:
 jobs:
   validate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,7 +29,7 @@ jobs:
           profile = request.get("profile", "")
           if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
               raise SystemExit("Expected an exact source commit SHA")
-          if profile not in ("food", "hud", "identity"):
+          if profile not in ("food", "hud", "identity", "entry"):
               raise SystemExit("Unsupported test profile")
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               out.write(f"sha={sha}\nprofile={profile}\n")
@@ -47,6 +47,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xauth
           curl -fsSL --retry 3 "https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip" -o "$RUNNER_TEMP/godot.zip"
           unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
           sudo install "$RUNNER_TEMP/godot/Godot_v4.7.2-stable_linux.x86_64" /usr/local/bin/godot
@@ -110,6 +112,34 @@ jobs:
               results.append(run("readability",["--quit-after","10000","res://scenes/dev/readability_test.tscn"],r"\[READ_RESULT\] ok=true passed=([1-9]\d*) failed=0 exit=0"))
           elif profile == "identity":
               results.append(run("identity",["--fixed-fps","30","--quit-after","16000","res://scenes/dev/work_identity_test.tscn","--","--uf-identity-mode=full"],r"\[IDENTITY_RESULT\] total=([1-9]\d*) failed=0 ok=true mode=full"))
+          elif profile == "entry":
+              # Use one isolated home for both independent Godot processes.
+              # Keep raw logs and screenshots on the disposable runner.
+              with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as temp:
+                  env = dict(os.environ, HOME=temp, XDG_DATA_HOME=temp+"/data", XDG_CONFIG_HOME=temp+"/config", LIBGL_ALWAYS_SOFTWARE="1")
+                  for mode, required in (
+                      ("entry-smoke", ("01_main_menu","02_colony_world_from_menu","03_workshop_blueprint_placed","04_workshop_completed","05_production_context_menu","06_worker_carrying_log","07_plank_on_the_ground","08_plank_in_storage")),
+                      ("entry-load-smoke", ("09_saved_colony_after_new_process_load",))):
+                      prefix = temp+"/"+mode+"_"
+                      cmd = ["xvfb-run","-a","-s","-screen 0 1600x900x24","godot","--path",project,"--resolution","1280x720","--rendering-method","gl_compatibility","--","--uf-"+mode,"--uf-entry-shot-prefix="+prefix]
+                      log = Path(temp)/(mode+".log")
+                      try:
+                          with log.open("wb") as out:
+                              result = subprocess.run(cmd,env=env,stdout=out,stderr=subprocess.STDOUT,timeout=720)
+                      except subprocess.TimeoutExpired:
+                          print(f"{mode}: timeout",flush=True)
+                          results.append(False)
+                          break
+                      lines = log.read_text(errors="replace").splitlines()
+                      markers = [re.fullmatch(r"\[UF_SUITE_RESULT\] suite=direct total=([1-9]\d*) passed=\1 failed=0 ok=true",line) for line in lines]
+                      totals = [int(m.group(1)) for m in markers if m]
+                      shots = sum(Path(prefix+tag+".png").is_file() and Path(prefix+tag+".png").stat().st_size>0 for tag in required)
+                      fatal = sum(line.startswith(("SCRIPT ERROR:","ERROR:")) and not re.match(r"^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )",line) for line in lines)
+                      ok = result.returncode==0 and len(totals)==1 and shots==len(required) and fatal==0
+                      print(f"{mode}: exit={result.returncode} fatal={fatal} checks={totals[0] if len(totals)==1 else 0} screenshots={shots}/{len(required)} ok={str(ok).lower()}",flush=True)
+                      results.append(ok)
+                      if not ok:
+                          break
           if not results or not all(results):
               raise SystemExit(1)
           PY
