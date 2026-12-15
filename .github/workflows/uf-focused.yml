@@ -89,6 +89,16 @@ jobs:
 
           # Import and run in isolated user data directories. The imported
           # resources are in the checked-out project, not in the user data.
+          # First clean import may report not-yet-generated translations or
+          # class-cache dependencies. Mirror the source project's bootstrap,
+          # then demand a clean second import; never ignore second-pass errors.
+          with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as temp:
+              env = dict(os.environ, HOME=temp, XDG_DATA_HOME=temp+"/data", XDG_CONFIG_HOME=temp+"/config")
+              with open(Path(temp)/"bootstrap.log","wb") as log:
+                  bootstrap = subprocess.run(base+["--editor","--import","--quit"], env=env, stdout=log, stderr=subprocess.STDOUT, timeout=360)
+              print(f"bootstrap: exit={bootstrap.returncode}",flush=True)
+              if bootstrap.returncode != 0:
+                  raise SystemExit(1)
           if not run("import", ["--editor","--import","--quit"]):
               raise SystemExit(1)
           results = []
