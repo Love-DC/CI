@@ -29,7 +29,7 @@ jobs:
           profile = request.get("profile", "")
           if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
               raise SystemExit("Expected an exact source commit SHA")
-          if profile not in ("food", "hud", "identity", "entry", "trees"):
+          if profile not in ("food", "hud", "identity", "entry", "trees", "industry"):
               raise SystemExit("Unsupported test profile")
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               out.write(f"sha={sha}\nprofile={profile}\n")
@@ -120,6 +120,12 @@ jobs:
               for mode in ("unit", "growth_view"):
                   marker = r"\[ISSUE34A_RESULT\] mode="+mode+r" ok=true passed=([1-9]\d*) failed=0 exit=0 head="+os.environ["EXPECTED_SHA"]
                   results.append(run("tree-"+mode,["res://scenes/dev/tree_loop_test.tscn","--","--uf-tree-mode="+mode,"--uf-head="+os.environ["EXPECTED_SHA"]],marker,window=mode=="growth_view"))
+          elif profile == "industry":
+              for name, scene, flags in (
+                  ("industrial-materials","production_test",["--uf-production-mode=industrial_materials"]),
+                  ("building-research","building_research_test",[])):
+                  marker = r"\[UF_SUITE_RESULT\] suite="+name+r" total=([1-9]\d*) passed=\1 failed=0 ok=true"
+                  results.append(run(name,["--fixed-fps","30","res://scenes/dev/"+scene+".tscn","--","--uf-suite-id="+name]+flags,marker))
           elif profile == "entry":
               # Use one isolated home for both independent Godot processes.
               # Keep raw logs and screenshots on the disposable runner.
