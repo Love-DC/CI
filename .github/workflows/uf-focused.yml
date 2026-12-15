@@ -134,11 +134,37 @@ jobs:
                       markers = [re.fullmatch(r"\[UF_SUITE_RESULT\] suite=direct total=([1-9]\d*) passed=\1 failed=0 ok=true",line) for line in lines]
                       totals = [int(m.group(1)) for m in markers if m]
                       shots = sum(Path(prefix+tag+".png").is_file() and Path(prefix+tag+".png").stat().st_size>0 for tag in required)
-                      fatal = sum(line.startswith(("SCRIPT ERROR:","ERROR:")) and not re.match(r"^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )",line) for line in lines)
-                      ok = result.returncode==0 and len(totals)==1 and shots==len(required) and fatal==0
-                      print(f"{mode}: exit={result.returncode} fatal={fatal} checks={totals[0] if len(totals)==1 else 0} screenshots={shots}/{len(required)} ok={str(ok).lower()}",flush=True)
+                      errors = [line for line in lines if line.startswith(("SCRIPT ERROR:","ERROR:")) and not re.match(r"^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )",line)]
+                      # Fixed diagnostic labels only; never publish private
+                      # source lines, paths, raw messages, or screenshots.
+                      import hashlib
+                      categories = (
+                          ("missing-save", r"save file missing"),
+                          ("missing-resource", r"(Failed loading resource|Cannot open file|Could not load|Resource file not found|Can't open)"),
+                          ("script-parse", r"Parse Error|Failed to load script"),
+                          ("script-call", r"Invalid call|Invalid access|Invalid assignment|Invalid type|Nonexistent function"),
+                          ("null-parameter", r"Parameter .* is null"),
+                          ("index", r"out of bounds|Index .* out of"),
+                          ("engine-condition", r"Condition .* is true"),
+                          ("engine-parameter", r"Parameter .* is (invalid|out of range)"),
+                          ("object-lifetime", r"ObjectDB|freed instance|previously freed|leaked|still in use|Object is locked"),
+                          ("rendering", r"RenderingDevice|[Vv]iewport|[Tt]exture|[Ss]hader|[Rr]enderer|[Vv]ulkan|[Oo]penGL"),
+                          ("node", r"Node not found|Parent node|node is busy|not inside tree|not inside the tree"),
+                          ("thread", r"thread|Thread"),
+                          ("audio", r"Audio|audio"),
+                          ("save", r"WorldSave|save slot|load failed"),
+                      )
+                      for error in errors:
+                          category = next((label for label, pattern in categories if re.search(pattern,error)), "unclassified")
+                          digest = hashlib.sha256(error.encode()).hexdigest()[:16]
+                          print(f"{mode}: diagnostic={category} fingerprint={digest}",flush=True)
+                      flow_ok = result.returncode==0 and len(totals)==1 and shots==len(required)
+                      ok = flow_ok and not errors
+                      print(f"{mode}: exit={result.returncode} fatal={len(errors)} checks={totals[0] if len(totals)==1 else 0} screenshots={shots}/{len(required)} ok={str(ok).lower()}",flush=True)
                       results.append(ok)
-                      if not ok:
+                      # A valid saved state can still exercise reload even if
+                      # the first process reported a separate engine error.
+                      if not flow_ok:
                           break
           if not results or not all(results):
               raise SystemExit(1)
