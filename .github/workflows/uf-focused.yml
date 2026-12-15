@@ -29,7 +29,7 @@ jobs:
           profile = request.get("profile", "")
           if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
               raise SystemExit("Expected an exact source commit SHA")
-          if profile not in ("food", "hud", "identity", "entry"):
+          if profile not in ("food", "hud", "identity", "entry", "trees"):
               raise SystemExit("Unsupported test profile")
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               out.write(f"sha={sha}\nprofile={profile}\n")
@@ -69,13 +69,17 @@ jobs:
           project = str(Path("source/godot").resolve())
           base = ["godot", "--headless", "--path", project]
           profile = os.environ["PROFILE"]
-          def run(name, args, marker=None, expected_failure=None):
+          def run(name, args, marker=None, expected_failure=None, window=False):
               with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as temp:
                   env = dict(os.environ, HOME=temp, XDG_DATA_HOME=temp+"/data", XDG_CONFIG_HOME=temp+"/config")
                   log = Path(temp)/"run.log"
                   try:
                       with log.open("wb") as f:
-                          result = subprocess.run(base+args, env=env, stdout=f, stderr=subprocess.STDOUT, timeout=360)
+                          command = base
+                          if window:
+                              env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+                              command = ["xvfb-run","-a","-s","-screen 0 1600x900x24","godot","--path",project,"--resolution","1280x720","--rendering-method","gl_compatibility"]
+                          result = subprocess.run(command+args, env=env, stdout=f, stderr=subprocess.STDOUT, timeout=360)
                   except subprocess.TimeoutExpired:
                       print(f"{name}: timeout", flush=True)
                       return False
@@ -112,6 +116,10 @@ jobs:
               results.append(run("readability",["--quit-after","10000","res://scenes/dev/readability_test.tscn"],r"\[READ_RESULT\] ok=true passed=([1-9]\d*) failed=0 exit=0"))
           elif profile == "identity":
               results.append(run("identity",["--fixed-fps","30","--quit-after","16000","res://scenes/dev/work_identity_test.tscn","--","--uf-identity-mode=full"],r"\[IDENTITY_RESULT\] total=([1-9]\d*) failed=0 ok=true mode=full"))
+          elif profile == "trees":
+              for mode in ("unit", "growth_view"):
+                  marker = r"\[ISSUE34A_RESULT\] mode="+mode+r" ok=true passed=([1-9]\d*) failed=0 exit=0 head="+os.environ["EXPECTED_SHA"]
+                  results.append(run("tree-"+mode,["res://scenes/dev/tree_loop_test.tscn","--","--uf-tree-mode="+mode,"--uf-head="+os.environ["EXPECTED_SHA"]],marker,window=mode=="growth_view"))
           elif profile == "entry":
               # Use one isolated home for both independent Godot processes.
               # Keep raw logs and screenshots on the disposable runner.
