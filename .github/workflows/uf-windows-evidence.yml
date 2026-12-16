@@ -4,6 +4,7 @@ on:
     branches: [main, ci/uf-windows-evidence]
     paths:
       - 'requests/uf-windows-evidence.json'
+      - '.github/workflows/uf-windows-evidence.yml'
 permissions:
   contents: read
 jobs:
@@ -61,7 +62,7 @@ jobs:
           $target = Join-Path $env:APPDATA 'Godot/export_templates/4.7.2.stable'
           New-Item -ItemType Directory -Path $target -Force | Out-Null
           Copy-Item -Path (Join-Path $templates 'templates/*') -Destination $target -Recurse -Force
-          $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64.exe'
+          $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64_console.exe'
           if (!(Test-Path -LiteralPath $engine -PathType Leaf) -or !(Test-Path -LiteralPath (Join-Path $target 'windows_release_x86_64.exe') -PathType Leaf)) {
             throw 'Expected Windows editor or release template missing.'
           }
@@ -81,14 +82,36 @@ jobs:
           New-Item -Path $work -ItemType Directory | Out-Null
           $pwsh = Join-Path $PSHOME 'pwsh.exe'
           $script = Join-Path $source 'tools/build-windows.ps1'
-          $args = @('-NoProfile', '-NonInteractive', '-File', ('"' + $script + '"'), '-Godot', ('"' + $env:UF_GODOT + '"'))
+          $buildArgs = @('-NoProfile', '-NonInteractive', '-File', ('"' + $script + '"'), '-Godot', ('"' + $env:UF_GODOT + '"'))
           $failed = $true
           try {
-            $process = Start-Process -FilePath $pwsh -ArgumentList $args -WorkingDirectory $source -RedirectStandardOutput (Join-Path $work 'stdout.txt') -RedirectStandardError (Join-Path $work 'stderr.txt') -Wait -PassThru
+            $process = Start-Process -FilePath $pwsh -ArgumentList $buildArgs -WorkingDirectory $source -RedirectStandardOutput (Join-Path $work 'stdout.txt') -RedirectStandardError (Join-Path $work 'stderr.txt') -Wait -PassThru
             $failed = $process.ExitCode -ne 0
           } catch {
             # Never publish private exception, stderr, stdout, logs or paths.
             $failed = $true
           }
-          if ($failed) { throw 'UF_WINDOWS_RESULT export_and_verified_extracted_startup=failed' }
+          if ($failed) {
+            $failure = 'process_or_preflight'
+            $rules = [ordered]@{
+              'clean_checkout' = 'Build from a clean Git worktree'
+              'engine_version' = 'Expected Godot 4'
+              'import' = 'Godot import (failed|logged errors)'
+              'export' = 'Godot export (failed|logged errors)'
+              'package_layout' = 'Missing or empty output|not a Windows|Invalid Windows PE'
+              'extracted_package' = 'Missing or changed file after extracting'
+              'startup' = 'Packaged game (did not|exited)'
+            }
+            $stderr = Join-Path $work 'stderr.txt'
+            if (Test-Path -LiteralPath $stderr -PathType Leaf) {
+              foreach ($rule in $rules.GetEnumerator()) {
+                if (Select-String -LiteralPath $stderr -Pattern $rule.Value -Quiet) {
+                  $failure = $rule.Key
+                  break
+                }
+              }
+            }
+            Write-Output "UF_WINDOWS_RESULT failure_stage=$failure"
+            throw 'UF_WINDOWS_RESULT export_and_verified_extracted_startup=failed'
+          }
           Write-Output 'UF_WINDOWS_RESULT export_and_verified_extracted_startup=passed'
