@@ -1,7 +1,7 @@
 name: UF Windows verification (evidence only)
 on:
   push:
-    branches: [main, ci/uf-windows-evidence]
+    branches: [ci/uf-302-windows-evidence]
     paths:
       - 'requests/uf-windows-evidence.json'
       - '.github/workflows/uf-windows-evidence.yml'
@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -ne 1 -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '74ae7c2a960fe4cbc24e4d52bb4c60822c72bc84') {
+          if ($request.source_sha -cne 'f4677d9ccee74e19ed981cbbdb145957ac1ae8f2') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -244,3 +244,52 @@ jobs:
             if ($process.ExitCode -ne 0 -or ($lines -join '|') -cne ($expected -join '|')) { throw 'test failed' }
           } catch { throw 'UF_PLANK_CI result=failed' }
           foreach ($signal in $expected) { Write-Output $signal }
+      - name: Verify rendered rest after emergency forage cancellation privately
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP ('uf-rest-forage-private-' + [Guid]::NewGuid().ToString('N'))
+          $profile = Join-Path $work ('uf-ci-rest-forage-' + [Guid]::NewGuid().ToString('N'))
+          $local = Join-Path $work 'local'
+          $process = $null
+          $stage = 'startup'
+          try {
+            New-Item -ItemType Directory -Path $profile, $local | Out-Null
+            $start = [System.Diagnostics.ProcessStartInfo]::new()
+            $start.FileName = $env:UF_GODOT
+            $start.UseShellExecute = $false
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            $start.Environment['APPDATA'] = $profile
+            $start.Environment['LOCALAPPDATA'] = $local
+            $start.Environment['UF_CI_REST_FORAGE_PROFILE'] = $profile
+            $project = Join-Path $env:GITHUB_WORKSPACE 'source/godot'
+            foreach ($arg in @('--windowed', '--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility',
+                '--fixed-fps', '60', '--resolution', '1280x720', '--path', $project,
+                '--script', 'res://scripts/dev/test_rest_after_forage_cancel.gd')) {
+              $start.ArgumentList.Add($arg)
+            }
+            $process = [System.Diagnostics.Process]::Start($start)
+            $stdout = $process.StandardOutput.ReadToEndAsync()
+            $stderr = $process.StandardError.ReadToEndAsync()
+            if (-not $process.WaitForExit(220000)) {
+              $stage = 'timeout'
+              $process.Kill($true)
+              $process.WaitForExit()
+              throw 'timed out'
+            }
+            $markers = @($stdout.GetAwaiter().GetResult() -split '\r?\n' | Where-Object { $_.StartsWith('UF_REST_FORAGE_CANCEL ') })
+            $errors = $stderr.GetAwaiter().GetResult()
+            $stage = 'assertion_or_bootstrap'
+            if ($errors -match 'UF_REST_FORAGE_CANCEL REJECTED profile_or_display') { $stage = 'profile_or_display' }
+            elseif ($errors -match '(?im)^\s*(SCRIPT ERROR|Parse Error):') { $stage = 'script_error' }
+            elseif ($errors -match '(?im)(Failed to initialize OpenGL|can.t create the display server|video driver.*not supported|wglCreateContext)') { $stage = 'renderer_unavailable' }
+            if ($process.ExitCode -ne 0 -or $markers.Count -ne 1 -or $markers[0] -cne 'UF_REST_FORAGE_CANCEL 14/14' -or $stage -ne 'assertion_or_bootstrap') {
+              throw 'test failed'
+            }
+          } catch {
+            throw "UF_REST_AFTER_FORAGE_RENDERED result=failed stage=$stage"
+          } finally {
+            if ($null -ne $process) { $process.Dispose() }
+          }
+          Write-Output 'UF_REST_AFTER_FORAGE_RENDERED passed=14 total=14'
