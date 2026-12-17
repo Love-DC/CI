@@ -1,7 +1,7 @@
-name: UF Tree Readiness Windows verification (evidence only)
+name: UF Pantry Intake Windows verification (evidence only)
 on:
   push:
-    branches: [ci/uf-315-windows-evidence]
+    branches: [ci/uf-326-windows-evidence]
     paths:
       - 'requests/uf-windows-evidence.json'
       - '.github/workflows/uf-windows-evidence.yml'
@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -ne 1 -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '417e9763885b106825d44aa09c0798e9733be3a2') {
+          if ($request.source_sha -cne 'b7bf02eea23bed27e7321f3433f807ad2f0055ee') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -58,11 +58,13 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
           $project = Join-Path $source 'godot'
-          $work = Join-Path $env:RUNNER_TEMP 'uf-315-private'
+          $work = Join-Path $env:RUNNER_TEMP 'uf-326-private'
           $engine = $env:UF_GODOT
           try {
             $sha = & git -C $source rev-parse HEAD 2>$null
             if ($LASTEXITCODE -ne 0 -or $sha -cne $env:EXPECTED_SHA) { throw 'unexpected source' }
+            $helperSha = & git -C $source hash-object -- 'tools/build-windows.ps1' 2>$null
+            if ($LASTEXITCODE -ne 0 -or $helperSha -cne '50b13fb026c96c9cae218a53ce947bdffd0f8aa7') { throw 'unexpected import helper' }
             if (Test-Path -LiteralPath (Join-Path $project '.godot')) { throw 'unexpected import cache' }
             New-Item -ItemType Directory -Path $work | Out-Null
             $tokens = $null
@@ -81,47 +83,72 @@ jobs:
               & $engine --headless --path $project --editor --import --log-file $log *> (Join-Path $work 'private-console.log')
               return $LASTEXITCODE
             } *> (Join-Path $work 'private-import-status.log')
-          } catch { throw 'UF_TREE_READINESS_IMPORT_CI result=failed' }
-          Write-Output 'UF_TREE_READINESS_IMPORT_CI result=passed'
-      - name: Verify exact tree readiness regression privately
+          } catch { throw 'UF_PANTRY_INTAKE_IMPORT_CI result=failed' }
+          Write-Output 'UF_PANTRY_INTAKE_IMPORT_CI result=passed'
+      - name: Verify pantry intake and cold restore privately
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $work = Join-Path $env:RUNNER_TEMP 'uf-315-private'
-          $process = $null
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          $project = Join-Path $source 'godot'
+          $work = Join-Path $env:RUNNER_TEMP 'uf-326-private'
+          $profile = Join-Path $work ('uf-pantry-intake-' + [Guid]::NewGuid().ToString('N'))
+          $local = Join-Path $work 'local'
           try {
-            $profile = Join-Path $work ('uf-tree-readiness-' + [Guid]::NewGuid().ToString('N'))
-            $local = Join-Path $work 'local'
+            $scriptSha = & git -C $source hash-object -- 'godot/scripts/dev/test_pantry_auto_intake.gd' 2>$null
+            if ($LASTEXITCODE -ne 0 -or $scriptSha -cne 'c9ae6cae9b5d4f8da65e5a18ea1887f1cfe89ff8') { throw 'unexpected pantry probe' }
             New-Item -ItemType Directory -Path $profile, $local | Out-Null
-            $start = [System.Diagnostics.ProcessStartInfo]::new()
-            $start.FileName = $env:UF_GODOT
-            $start.UseShellExecute = $false
-            $start.RedirectStandardOutput = $true
-            $start.RedirectStandardError = $true
-            $start.Environment['APPDATA'] = $profile
-            $start.Environment['LOCALAPPDATA'] = $local
-            $project = Join-Path $env:GITHUB_WORKSPACE 'source/godot'
-            foreach ($arg in @('--headless', '--fixed-fps', '60', '--path', $project, '--script', 'res://scripts/dev/test_tree_readiness.gd')) {
-              $start.ArgumentList.Add($arg)
-            }
-            $process = [System.Diagnostics.Process]::Start($start)
-            $stdout = $process.StandardOutput.ReadToEndAsync()
-            $stderr = $process.StandardError.ReadToEndAsync()
-            if (-not $process.WaitForExit(240000)) {
-              try { $process.Kill($true) } catch {}
-              throw 'timed out'
-            }
-            $expected = 'UF_TREE_READINESS passed=5 total=5'
-            $markers = @($stdout.GetAwaiter().GetResult() -split '\r?\n' |
-              Where-Object { $_.StartsWith('UF_TREE_READINESS ') })
-            $errors = $stderr.GetAwaiter().GetResult()
-            if ($process.ExitCode -ne 0 -or $markers.Count -ne 1 -or $markers[0] -cne $expected -or
-                $errors -match '(?m)^\s*(SCRIPT ERROR|Parse Error):') {
-              throw 'test failed'
+            foreach ($phase in @('play', 'cold')) {
+              $process = $null
+              try {
+                $start = [System.Diagnostics.ProcessStartInfo]::new()
+                $start.FileName = $env:UF_GODOT
+                $start.UseShellExecute = $false
+                $start.RedirectStandardOutput = $true
+                $start.RedirectStandardError = $true
+                $start.Environment['APPDATA'] = $profile
+                $start.Environment['LOCALAPPDATA'] = $local
+                $args = @('--headless', '--fixed-fps', '60', '--path', $project,
+                  '--script', 'res://scripts/dev/test_pantry_auto_intake.gd')
+                if ($phase -ceq 'cold') { $args += @('--', '--pantry-cold') }
+                foreach ($arg in $args) { $start.ArgumentList.Add($arg) }
+                $process = [System.Diagnostics.Process]::Start($start)
+                $stdout = $process.StandardOutput.ReadToEndAsync()
+                $stderr = $process.StandardError.ReadToEndAsync()
+                if (-not $process.WaitForExit(120000)) {
+                  try { $process.Kill($true) } catch {}
+                  throw 'timed out'
+                }
+                $out = $stdout.GetAwaiter().GetResult()
+                $err = $stderr.GetAwaiter().GetResult()
+                $markers = @($out -split '\r?\n' | Where-Object { $_.StartsWith('UF_PANTRY_INTAKE ') })
+                $expected = if ($phase -ceq 'play') {
+                  'UF_PANTRY_INTAKE phase=play passed=19 total=19'
+                } else {
+                  'UF_PANTRY_INTAKE phase=cold passed=6 total=6'
+                }
+                if ($process.ExitCode -ne 0 -or $markers.Count -ne 1 -or $markers[0] -cne $expected -or
+                    ($out + "`n" + $err) -match '(?m)^\s*(SCRIPT ERROR|Parse Error):') {
+                  throw 'focused check failed'
+                }
+              } catch {
+                if ($phase -ceq 'play') { throw 'UF_PANTRY_INTAKE_CI phase=play result=failed' }
+                throw 'UF_PANTRY_INTAKE_CI phase=cold result=failed'
+              } finally {
+                if ($null -ne $process) { $process.Dispose() }
+              }
+              if ($phase -ceq 'play') {
+                Write-Output 'UF_PANTRY_INTAKE_CI phase=play result=passed checks=19'
+              } else {
+                Write-Output 'UF_PANTRY_INTAKE_CI phase=cold result=passed checks=6'
+              }
             }
           } catch {
-            throw 'UF_TREE_READINESS_CI result=failed'
-          } finally {
-            if ($null -ne $process) { $process.Dispose() }
+            if ($_.Exception.Message -ceq 'UF_PANTRY_INTAKE_CI phase=play result=failed') {
+              throw 'UF_PANTRY_INTAKE_CI phase=play result=failed'
+            }
+            if ($_.Exception.Message -ceq 'UF_PANTRY_INTAKE_CI phase=cold result=failed') {
+              throw 'UF_PANTRY_INTAKE_CI phase=cold result=failed'
+            }
+            throw 'UF_PANTRY_INTAKE_CI result=failed'
           }
-          Write-Output 'UF_TREE_READINESS_CI result=passed checks=5'
