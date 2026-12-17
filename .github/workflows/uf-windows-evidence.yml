@@ -19,7 +19,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: 9fc17642ee89219983f4b02106bced496d88df92
+          ref: f12329c5e5b96fc2446c15437c234a6c2a1c6ac1
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
@@ -39,7 +39,7 @@ jobs:
       - name: Import the approved Windows project privately
         shell: pwsh
         env:
-          EXPECTED_SHA: 9fc17642ee89219983f4b02106bced496d88df92
+          EXPECTED_SHA: f12329c5e5b96fc2446c15437c234a6c2a1c6ac1
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
@@ -50,7 +50,7 @@ jobs:
             $sha = & git -C $source rev-parse HEAD 2>$null
             if ($LASTEXITCODE -ne 0 -or $sha -cne $env:EXPECTED_SHA) { throw 'unexpected source' }
             $scriptBlob = & git -C $source hash-object --path=godot/scripts/dev/test_fresh_first_meal.gd 'godot/scripts/dev/test_fresh_first_meal.gd' 2>$null
-            if ($LASTEXITCODE -ne 0 -or $scriptBlob -cne '662b00c93096253a8fbecf4b2dfeadec2a347bf1') { throw 'unexpected test script' }
+            if ($LASTEXITCODE -ne 0 -or $scriptBlob -cne '459ff9634acb16801e1029a098bbadad68353711') { throw 'unexpected test script' }
             $coldBlob = & git -C $source hash-object --path=godot/scripts/dev/test_first_meal_cold_continue.gd 'godot/scripts/dev/test_first_meal_cold_continue.gd' 2>$null
             if ($LASTEXITCODE -ne 0 -or $coldBlob -cne 'e759d4705fc7fefc484af0a274e339854ac531f6') { throw 'unexpected cold script' }
             if (Test-Path -LiteralPath (Join-Path $project '.godot')) { throw 'unexpected import cache' }
@@ -121,7 +121,7 @@ jobs:
                 opening = '^(official menu|formal menu button (ColoniesButton|CreateColony)|new colony enters world|live fresh two-founder map|normal new colony slot|no prebuilt cooking stock|real displayed 3x control|real 3x selected)( |$)'
                 building = '^(ordinary scout order|arrive while scouting|architect entry|natural legal site|real mouse blueprint|natural construction)( |$)'
                 foraging = '^(naturally visible marked berries|autonomous harvested berries reach bin)( |$)'
-                cooking = '^(scout returns to cooking door|scout reaches the cooking door|cookstove record matches completed order target|full recorded stove footprint is visible|screen hit matches the visible recorded stove|real cook four context action|real order enqueued|autonomous cooking puts a meal in the pantry)( |$)'
+                cooking = '^(scout returns to cooking door|scout reaches the cooking door|cookstove record matches completed order target|real standing view covers the full recorded stove footprint|visible pause control before stove order|normal HUD pause retains already visible stove footprint|after F5 the paused stove footprint is still visible|visible resume control after stove order|normal HUD resumes at original 3x before cooking|screen hit matches the visible recorded stove|real cook four context action|real order enqueued|autonomous cooking puts a meal in the pantry)( |$)'
                 saving = '^(F5 checkpoints actual pantry and stove before order|visible pause control|pause preserves the first stocked meal|real F5 writes world|same pantry contains a meal on disk|write test witness)( |$)'
               }
               foreach ($phase in $allowed.Keys) {
@@ -130,7 +130,8 @@ jobs:
             }
             if ($stage -ceq 'cooking') {
               $fixed = @('return_rejected', 'return_not_arrived', 'stove_not_hit', 'stove_occluded',
-                'stove_record_invalid', 'stove_footprint_not_visible', 'menu_not_offered', 'menu_not_delivered', 'order_not_enabled', 'no_worker_observed',
+                'stove_record_invalid', 'stove_not_visible_at_standing_view', 'stove_view_lost_before_checkpoint',
+                'stove_view_lost_after_checkpoint', 'stove_view_lost_during_menu', 'menu_not_offered', 'menu_not_delivered', 'order_not_enabled', 'no_worker_observed',
                 'worker_observed_no_input', 'input_carried_no_batch_progress', 'batch_advanced_not_stocked')
               $prefix = 'UF_FIRST_MEAL_COOK_DETAIL phase='
               $details = @($report -split '\r?\n' | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) })
@@ -147,9 +148,9 @@ jobs:
               throw 'test failed'
             }
             $strict = [regex]::Match($markers[0], '^UF_FIRST_MEAL_RESULT passed=([1-9][0-9]?) total=([1-9][0-9]?) failed=0$')
-            # 31 required; optional scout visits add 6; returning to the visible stove adds 2.
+            # 36 required; optional scout visits add 6; returning to the visible stove adds 2.
             if (-not $strict.Success -or $strict.Groups[1].Value -cne $strict.Groups[2].Value -or
-                $strict.Groups[1].Value -cnotin @('31', '33', '37', '39')) {
+                $strict.Groups[1].Value -cnotin @('36', '38', '42', '44')) {
               throw 'bad fixed result'
             }
             $count = [int]$strict.Groups[1].Value
