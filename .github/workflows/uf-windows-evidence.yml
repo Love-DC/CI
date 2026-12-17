@@ -140,7 +140,7 @@ jobs:
             $count = [int]$strict.Groups[1].Value
             Write-Output "UF_FIRST_MEAL_CI result=passed checks=$count"
           } catch {
-            throw 'UF_FIRST_MEAL_CI result=failed'
+            throw "UF_FIRST_MEAL_CI result=failed phase=$stage"
           } finally {
             if ($null -ne $process) { $process.Dispose() }
           }
