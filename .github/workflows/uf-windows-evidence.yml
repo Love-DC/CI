@@ -1,7 +1,7 @@
-name: UF native Windows input batch evidence
+name: UF native Windows timber and stockpile evidence
 on:
   push:
-    branches: [ci/uf-input-batch-windows-evidence]
+    branches: [ci/uf-timber-zone-windows-evidence]
     paths:
       - '.github/workflows/uf-windows-evidence.yml'
 permissions:
@@ -16,7 +16,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: 6144ece5cb8210a9fa0a75e880cb89c6994405fb
+          ref: 9db98a37fcd79c7f5d0a17c659f249e0c4e1205c
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
@@ -31,15 +31,18 @@ jobs:
           $stage = 'source_identity'
           try {
             $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne '6144ece5cb8210a9fa0a75e880cb89c6994405fb') { throw 'source mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '9db98a37fcd79c7f5d0a17c659f249e0c4e1205c') { throw 'source mismatch' }
             $pins = @{
-              'godot/localization/unbroken_frontier.csv' = '3352509bba58e90399b2d0072d12536fa6505357'
-              'godot/scripts/dev/test_portrait_focus.gd' = '980db9d0b4c79dd5c05b0d7f2de62cb11fb5a616'
-              'godot/scripts/ui/player_hud.gd' = '3ee3c8489975a6b86a40048d42c5c9527ee9492e'
-              'godot/scripts/dev/test_architect_rmb_back.gd' = 'fd784659cb7665a28366229ceab3ef74772be9b1'
-              'godot/scripts/dev/colony_exploration.gd' = 'a13dbb0b8094bb4af9ea3b97b7c3828a1b9c0adc'
-              'godot/scripts/dev/test_direct_tree_chop.gd' = '0af14f13b46069b9504fdcb07b79817a68ab8696'
+              'godot/scripts/dev/test_priority_wood_player_slice.gd' = '58fbcc0a2585a54a4ac621286f52936a4a5d01d7'
+              'godot/scripts/dev/test_stockpile_zone.gd' = 'cb27dc76cebb628d2710d3537c1745dc27457a27'
               'godot/scripts/dev/finite_test_profile_guard.gd' = '82bab95dd1e289f969e13406c96d81395621c259'
+              'godot/scripts/dev/colony_exploration.gd' = 'a2c528cdb7bafc063ab271adb69562fa9247bd09'
+              'godot/scripts/ui/player_hud.gd' = 'e74b1e028fba9071a5404e6eb5fda1cc9e0d7157'
+              'godot/localization/unbroken_frontier.csv' = 'e333de1d282ded1ee208c6bef6816b719b2adaaa'
+              'godot/scripts/ui/berry_orders.gd' = '4d41806d56d0191c0973df4b631ee25a6962b0c9'
+              'godot/scripts/world/chunk_streamer.gd' = '23ac1ebaa3583504f40f3bb86c9353fdf11f79cb'
+              'godot/scripts/world/work_settings.gd' = '35638a5089d44c8e8e5259a0635caf7d99973664'
+              'godot/scripts/world/architect_menu.gd' = 'b292f1c5492c834bb3d172162aa2fd3d04b23277'
             }
             foreach ($file in $pins.Keys) {
               $actual = (& git -C $source rev-parse "HEAD:$file" 2>$null | Out-String).Trim()
@@ -96,30 +99,42 @@ jobs:
               if ($import.Code -ne 0 -or @($import.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'failed translation bootstrap import' }
             }
           } catch {
-            Write-Output "UF_INPUT_BATCH failed_stage=$stage"
+            Write-Output "UF_TIMBER_ZONE failed_stage=$stage"
             exit 1
           }
 
+
           $batch = @(
-            @{ Label='portrait'; Prefix='uf-portrait-focus.'; Script='res://scripts/dev/test_portrait_focus.gd'; Marker='UF_PORTRAIT_FOCUS'; Row='PORTRAIT_FOCUS'; Count=11 },
-            @{ Label='architect'; Prefix='uf-architect-rmb.'; Script='res://scripts/dev/test_architect_rmb_back.gd'; Marker='UF_ARCH_BACK'; Row='ARCH_BACK'; Count=14 },
-            @{ Label='tree_order'; Prefix='uf-direct-chop.'; Script='res://scripts/dev/test_direct_tree_chop.gd'; Marker='UF_DIRECT_CHOP'; Row='GROUP_INPUT'; Count=9 }
+            @{ Label='priority_timber'; New=$true; Prefix='uf-priority-wood.'; Script='res://scripts/dev/test_priority_wood_player_slice.gd'; Mode=''; Count=18 },
+            @{ Label='zone_create'; New=$true; Prefix='uf-stockpile-zone.'; Script='res://scripts/dev/test_stockpile_zone.gd'; Mode=''; Count=11 },
+            @{ Label='zone_cold'; New=$false; Prefix=''; Script='res://scripts/dev/test_stockpile_zone.gd'; Mode='--read'; Count=4 },
+            @{ Label='zone_rules'; New=$false; Prefix=''; Script='res://scripts/dev/test_stockpile_zone.gd'; Mode='--dispatch-rules'; Count=10 }
           )
           $allPassed = $true
+          $zoneCreated = $false
           foreach ($entry in $batch) {
             $pass = 0; $fail = 0; $code = -1; $ok = $false
             try {
-              New-EvidenceProfile $entry.Prefix
-              $window = Invoke-WindowProcess $entry.Label @('--audio-driver', 'Dummy', '--fixed-fps', '60', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', $entry.Script) 180000
+              if ($entry.New) { New-EvidenceProfile $entry.Prefix }
+              if (!$entry.New -and !$zoneCreated) { throw 'successful zone witness required' }
+              $argsList = @('--audio-driver', 'Dummy', '--fixed-fps', '60', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', $entry.Script)
+              if ($entry.Mode -ne '') { $argsList += @('--', $entry.Mode) }
+              $window = Invoke-WindowProcess $entry.Label $argsList 190000
               $code = $window.Code
-              $pass = @($window.Lines | Where-Object { $_.StartsWith("$($entry.Row) PASS ") }).Count
-              $fail = @($window.Lines | Where-Object { $_.StartsWith("$($entry.Row) FAIL ") }).Count
-              $summary = @($window.Lines | Where-Object { $_.StartsWith("$($entry.Marker) ") })
+              $timber = $entry.Label -ceq 'priority_timber'
+              $passPattern = if ($timber) { '^\[WOOD_DEFAULT_PASS\] ' } else { '^STOCKPILE_ENTRY PASS ' }
+              $failPattern = if ($timber) { '^\[WOOD_DEFAULT_FAIL\] ' } else { '^STOCKPILE_ENTRY FAIL ' }
+              $summaryPattern = if ($timber) { '^UF_PRIORITY_WOOD_PLAYER_SLICE ' } else { '^UF_STOCKPILE_ZONE ' }
+              $expected = if ($timber) { "UF_PRIORITY_WOOD_PLAYER_SLICE ok=true checks=$($entry.Count)" } else { "UF_STOCKPILE_ZONE passed=$($entry.Count) total=$($entry.Count)" }
+              $pass = @($window.Lines | Where-Object { $_ -cmatch $passPattern }).Count
+              $fail = @($window.Lines | Where-Object { $_ -cmatch $failPattern }).Count
+              $summary = @($window.Lines | Where-Object { $_ -cmatch $summaryPattern })
               $runtimeErrors = @($window.Lines | Where-Object { $_ -match $errorPattern -and $_ -cnotmatch '^ERROR: \d+ resources still in use at exit \(run with --verbose for details\)\.$' })
               $ok = $code -eq 0 -and $pass -eq $entry.Count -and $fail -eq 0 -and $runtimeErrors.Count -eq 0 -and
-                $summary.Count -eq 1 -and $summary[0] -ceq "$($entry.Marker) passed=$($entry.Count) total=$($entry.Count)"
+                $summary.Count -eq 1 -and $summary[0] -ceq $expected
             } catch {}
+            if ($entry.Label -ceq 'zone_create') { $zoneCreated = $ok }
             $allPassed = $allPassed -and $ok
-            Write-Output "UF_INPUT_BATCH stage=$($entry.Label) pass=$pass fail=$fail expected=$($entry.Count) exit=$code ok=$ok"
+            Write-Output "UF_TIMBER_ZONE stage=$($entry.Label) pass=$pass fail=$fail expected=$($entry.Count) exit=$code ok=$ok"
           }
           if (!$allPassed) { exit 1 }
