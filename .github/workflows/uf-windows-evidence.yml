@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -ne 1 -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '04b15f3b5a91ce80268ce19a617722f1450838bb') {
+          if ($request.source_sha -cne 'bd0a066d66da345269ea3dac0c59cf348e67d315') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -96,9 +96,9 @@ jobs:
           $local = Join-Path $work 'local'
           try {
             $scriptSha = & git -C $source hash-object -- 'godot/scripts/dev/test_meal_reserve.gd' 2>$null
-            if ($LASTEXITCODE -ne 0 -or $scriptSha -cne '9e404d6f72381e191e7794cc6b78664318951071') { throw 'unexpected reserve probe' }
+            if ($LASTEXITCODE -ne 0 -or $scriptSha -cne '36a4f58538655cc15889795fd3adc5f57ce41dde') { throw 'unexpected reserve probe' }
             $controllerSha = & git -C $source hash-object -- 'godot/scripts/dev/colony_exploration.gd' 2>$null
-            if ($LASTEXITCODE -ne 0 -or $controllerSha -cne '46d4c3f11a1b0ccd96c54b4e3f4894a7213e1485') { throw 'unexpected controller' }
+            if ($LASTEXITCODE -ne 0 -or $controllerSha -cne '39825104fc3f4db6acd755c9fbe3e483ddeb4751') { throw 'unexpected controller' }
             $modelSha = & git -C $source hash-object -- 'godot/scripts/world/colony_state.gd' 2>$null
             if ($LASTEXITCODE -ne 0 -or $modelSha -cne '005a5ecaa152395247b792d0c989827e486332ca') { throw 'unexpected state ledger' }
             New-Item -ItemType Directory -Path $profile, $local | Out-Null
@@ -127,7 +127,7 @@ jobs:
                 $err = $stderr.GetAwaiter().GetResult()
                 $markers = @($out -split '\r?\n' | Where-Object { $_.StartsWith('UF_MEAL_RESERVE ') })
                 $expected = if ($phase -ceq 'play') {
-                  'UF_MEAL_RESERVE phase=play passed=22 total=22'
+                  'UF_MEAL_RESERVE phase=play passed=24 total=24'
                 } else {
                   'UF_MEAL_RESERVE phase=cold passed=4 total=4'
                 }
@@ -142,7 +142,7 @@ jobs:
                 if ($null -ne $process) { $process.Dispose() }
               }
               if ($phase -ceq 'play') {
-                Write-Output 'UF_MEAL_RESERVE_CI phase=play result=passed checks=22'
+                Write-Output 'UF_MEAL_RESERVE_CI phase=play result=passed checks=24'
               } else {
                 Write-Output 'UF_MEAL_RESERVE_CI phase=cold result=passed checks=4'
               }
