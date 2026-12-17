@@ -1,7 +1,7 @@
-name: UF Sowing Pause Windows verification (evidence only)
+name: UF First Meal Windows verification (evidence only)
 on:
   push:
-    branches: [ci/uf-319-windows-evidence]
+    branches: [ci/uf-321-windows-evidence]
     paths:
       - '.github/workflows/uf-windows-evidence.yml'
 permissions:
@@ -10,7 +10,7 @@ jobs:
   windows-evidence:
     if: github.repository == 'Love-DC/CI'
     runs-on: windows-2025
-    timeout-minutes: 14
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,7 +19,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: a76b523320ccea19f3a0c8b453e170c481d17701
+          ref: 7d58e0034e0ec93d30bd6d6b7a67996c91c789f5
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
@@ -39,16 +39,18 @@ jobs:
       - name: Import the approved Windows project privately
         shell: pwsh
         env:
-          EXPECTED_SHA: a76b523320ccea19f3a0c8b453e170c481d17701
+          EXPECTED_SHA: 7d58e0034e0ec93d30bd6d6b7a67996c91c789f5
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
           $project = Join-Path $source 'godot'
-          $work = Join-Path $env:RUNNER_TEMP 'uf-319-private'
+          $work = Join-Path $env:RUNNER_TEMP 'uf-321-private'
           $engine = $env:UF_GODOT
           try {
             $sha = & git -C $source rev-parse HEAD 2>$null
             if ($LASTEXITCODE -ne 0 -or $sha -cne $env:EXPECTED_SHA) { throw 'unexpected source' }
+            $scriptBlob = & git -C $source hash-object --path=godot/scripts/dev/test_fresh_first_meal.gd 'godot/scripts/dev/test_fresh_first_meal.gd' 2>$null
+            if ($LASTEXITCODE -ne 0 -or $scriptBlob -cne 'c2a83dccc84b9f405823e95017a21c68ae87c481') { throw 'unexpected test script' }
             if (Test-Path -LiteralPath (Join-Path $project '.godot')) { throw 'unexpected import cache' }
             New-Item -ItemType Directory -Path $work | Out-Null
             $tokens = $null
@@ -67,48 +69,56 @@ jobs:
               & $engine --headless --path $project --editor --import --log-file $log *> (Join-Path $work 'private-console.log')
               return $LASTEXITCODE
             } *> (Join-Path $work 'private-import-status.log')
-          } catch { throw 'UF_SOWING_PAUSE_COLD_IMPORT_CI result=failed' }
-          Write-Output 'UF_SOWING_PAUSE_COLD_IMPORT_CI result=passed'
-      - name: Verify automatic sowing pause and cold load privately
+          } catch { throw 'UF_FIRST_MEAL_COLD_IMPORT_CI result=failed' }
+          Write-Output 'UF_FIRST_MEAL_COLD_IMPORT_CI result=passed'
+      - name: Verify first meal from a fresh colony privately
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $profile = Join-Path $env:RUNNER_TEMP ('uf-sowing-pause-' + [Guid]::NewGuid().ToString('N'))
-          $local = Join-Path $profile 'local'
-          New-Item -ItemType Directory -Path $profile, $local | Out-Null
-          $project = Join-Path $env:GITHUB_WORKSPACE 'source/godot'
-          foreach ($phase in @('write', 'verify')) {
-            $process = $null
-            try {
-              $start = [System.Diagnostics.ProcessStartInfo]::new()
-              $start.FileName = $env:UF_GODOT
-              $start.UseShellExecute = $false
-              $start.RedirectStandardOutput = $true
-              $start.RedirectStandardError = $true
-              $start.Environment['APPDATA'] = $profile
-              $start.Environment['LOCALAPPDATA'] = $local
-              foreach ($arg in @('--headless', '--fixed-fps', '60', '--path', $project, '--script', 'res://scripts/dev/test_sowing_pause.gd')) {
-                $start.ArgumentList.Add($arg)
-              }
-              if ($phase -ceq 'verify') {
-                $start.ArgumentList.Add('--')
-                $start.ArgumentList.Add('--verify')
-              }
-              $process = [System.Diagnostics.Process]::Start($start)
-              $stdout = $process.StandardOutput.ReadToEndAsync()
-              $stderr = $process.StandardError.ReadToEndAsync()
-              if (-not $process.WaitForExit(180000)) {
-                try { $process.Kill($true) } catch {}
-                throw 'timed out'
-              }
-              $out = $stdout.GetAwaiter().GetResult()
-              $errors = $stderr.GetAwaiter().GetResult()
-              $count = if ($phase -ceq 'write') { 17 } else { 2 }
-              $expected = "[SOWING_PAUSE_RESULT] total=$count failed=0 ok=true"
-              $markers = @($out -split '\r?\n' | Where-Object { $_.StartsWith('[SOWING_PAUSE_RESULT]') })
-              if ($process.ExitCode -ne 0 -or $markers.Count -ne 1 -or $markers[0] -cne $expected -or
-                  ($errors + $out) -match '(?m)^\s*(SCRIPT ERROR|Parse Error):') { throw 'test failed' }
-              Write-Output "UF_SOWING_PAUSE_CI phase=$phase result=passed checks=$count"
-            } catch { throw "UF_SOWING_PAUSE_CI phase=$phase result=failed" }
-            finally { if ($null -ne $process) { $process.Dispose() } }
+          $work = Join-Path $env:RUNNER_TEMP ('uf-321-rendered-' + [Guid]::NewGuid().ToString('N'))
+          $profile = Join-Path $work ('uf-ci-first-meal-' + [Guid]::NewGuid().ToString('N'))
+          $local = Join-Path $work 'local'
+          $process = $null
+          try {
+            New-Item -ItemType Directory -Path $profile, $local | Out-Null
+            $start = [System.Diagnostics.ProcessStartInfo]::new()
+            $start.FileName = $env:UF_GODOT
+            $start.UseShellExecute = $false
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            $start.Environment['APPDATA'] = $profile
+            $start.Environment['LOCALAPPDATA'] = $local
+            $start.Environment['UF_CI_FIRST_MEAL_PROFILE'] = $profile
+            $project = Join-Path $env:GITHUB_WORKSPACE 'source/godot'
+            foreach ($arg in @('--windowed', '--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility',
+                '--resolution', '900x600', '--path', $project,
+                '--script', 'res://scripts/dev/test_fresh_first_meal.gd', '--', '--uf-first-meal')) {
+              $start.ArgumentList.Add($arg)
+            }
+            $process = [System.Diagnostics.Process]::Start($start)
+            $stdout = $process.StandardOutput.ReadToEndAsync()
+            $stderr = $process.StandardError.ReadToEndAsync()
+            if (-not $process.WaitForExit(680000)) {
+              $process.Kill($true)
+              $process.WaitForExit()
+              throw 'timeout'
+            }
+            $report = $stdout.GetAwaiter().GetResult()
+            $errors = $stderr.GetAwaiter().GetResult()
+            $stocked = @($report -split '\r?\n' | Where-Object { $_ -ceq 'UF_FIRST_MEAL_STOCKED' })
+            $markers = @($report -split '\r?\n' | Where-Object { $_.StartsWith('UF_FIRST_MEAL_RESULT ') })
+            if ($process.ExitCode -ne 0 -or $stocked.Count -ne 1 -or $markers.Count -ne 1 -or
+                ($errors + $report) -match '(?m)^\s*(SCRIPT ERROR|Parse Error):') {
+              throw 'test failed'
+            }
+            $strict = [regex]::Match($markers[0], '^UF_FIRST_MEAL_RESULT passed=([1-9][0-9]?) total=([1-9][0-9]?) failed=0$')
+            if (-not $strict.Success -or $strict.Groups[1].Value -cne $strict.Groups[2].Value) {
+              throw 'bad fixed result'
+            }
+            $count = [int]$strict.Groups[1].Value
+            Write-Output "UF_FIRST_MEAL_CI result=passed checks=$count"
+          } catch {
+            throw 'UF_FIRST_MEAL_CI result=failed'
+          } finally {
+            if ($null -ne $process) { $process.Dispose() }
           }
