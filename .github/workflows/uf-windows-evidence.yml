@@ -127,7 +127,7 @@ jobs:
             Write-Output "UF_WINDOWS_RESULT failure_stage=$failure"
             if ($failure -in @('import_bootstrap','import_retry','export','startup')) {
               # Only predeclared category counts; never print any log contents.
-              $category = [ordered]@{ extension=0; scripts=0; editor_update_parse=0; editor_update_http=0; godot_parse=0; script_parse=0; script_compile=0; script_runtime=0; script_load=0; stack_addon=0; stack_test=0; stack_game=0; addon_a=0; addon_b=0; addon_c=0; addon_d=0; addon_e=0; addon_f=0; addon_other=0; dm_export=0; dm_preview=0; dm_editor=0; dm_settings=0; dm_other=0; invalid_call=0; invalid_access=0; null_value=0; assets=0; known_capture=0; resource_exit=0; template=0; resource_tools=0; other=0 }
+              $category = [ordered]@{ extension=0; scripts=0; editor_update_parse=0; editor_update_http=0; godot_parse=0; script_parse=0; script_compile=0; script_runtime=0; script_load=0; stack_addon=0; stack_test=0; stack_game=0; addon_a=0; addon_b=0; addon_c=0; addon_d=0; addon_e=0; addon_f=0; addon_other=0; dm_export=0; dm_preview=0; dm_editor=0; dm_settings=0; dm_other=0; pc_panel=0; pc_updater=0; pc_viewfinder=0; pc_editor=0; bee_debug=0; cleanup_frame=0; ready_frame=0; null_disconnect=0; null_queue_free=0; null_set_visibility=0; invalid_call=0; invalid_access=0; null_value=0; assets=0; known_capture=0; resource_exit=0; template=0; resource_tools=0; other=0 }
               $total = 0
               try {
                 $outDir = Get-ChildItem -LiteralPath (Join-Path $source '.uf-tmp') -Directory -Filter 'windows-*' |
@@ -156,17 +156,28 @@ jobs:
                           $category.script_runtime++
                           if ($line -match 'Invalid call|Nonexistent function') { $category.invalid_call++ }
                           if ($line -match 'Invalid access|Invalid assignment|Invalid get index') { $category.invalid_access++ }
-                          if ($line -match 'null instance|Nil|previously freed') { $category.null_value++ }
+                          if ($line -match 'null instance|Nil|previously freed') {
+                            $category.null_value++
+                            if ($line -match "['""]disconnect['""]") { $category.null_disconnect++ }
+                            if ($line -match "['""]queue_free['""]") { $category.null_queue_free++ }
+                            if ($line -match "['""]set_visibility['""]") { $category.null_set_visibility++ }
+                          }
                         }
                         # Look only at the immediate private source frames. Never echo their contents.
                         for ($k = $i; $k -le [Math]::Min($i + 7, $lines.Count - 1); $k++) {
                           $frame = $lines[$k]
                           if ($k -gt $i -and $frame -match '^\s*(SCRIPT ERROR|ERROR|Parse Error):') { break }
+                          if ($frame -match '\b_exit_tree\b') { $category.cleanup_frame++ }
+                          if ($frame -match '\b_ready\b') { $category.ready_frame++ }
                           if ($frame -match '(?:res://)?addons[/\\]') {
                             $category.stack_addon++
                             switch -Regex ($frame) {
                               'addons[/\\]plugin_updater[/\\]' { $category.addon_a++; break }
-                              'addons[/\\]beehave[/\\]' { $category.addon_b++; break }
+                              'addons[/\\]beehave[/\\]' { 
+                                $category.addon_b++
+                                if ($frame -match '[/\\]debug[/\\]') { $category.bee_debug++ }
+                                break
+                              }
                               'addons[/\\]dialogue_manager[/\\]' {
                                 $category.addon_c++
                                 switch -Regex ($frame) {
@@ -179,7 +190,16 @@ jobs:
                                 break
                               }
                               'addons[/\\]maaacks_' { $category.addon_d++; break }
-                              'addons[/\\]phantom_camera[/\\]' { $category.addon_e++; break }
+                              'addons[/\\]phantom_camera[/\\]' {
+                                $category.addon_e++
+                                switch -Regex ($frame) {
+                                  '[/\\]updater[/\\]' { $category.pc_updater++; break }
+                                  'viewfinder' { $category.pc_viewfinder++; break }
+                                  'scripts[/\\]panel[/\\]|[/\\]panel[/\\]' { $category.pc_panel++; break }
+                                  '[/\\]plugin\.gd' { $category.pc_editor++; break }
+                                }
+                                break
+                              }
                               'addons[/\\]vortarisecs[/\\]' { $category.addon_f++; break }
                               default { $category.addon_other++; break }
                             }
@@ -199,7 +219,7 @@ jobs:
               } catch {
                 Write-Output 'UF_WINDOWS_DIAGNOSTIC log_unavailable'
               }
-              Write-Output "UF_WINDOWS_DIAGNOSTIC stage=$failure total=$total extension=$($category.extension) scripts=$($category.scripts) editor_update_parse=$($category.editor_update_parse) editor_update_http=$($category.editor_update_http) godot_parse=$($category.godot_parse) script_parse=$($category.script_parse) script_compile=$($category.script_compile) script_load=$($category.script_load) script_runtime=$($category.script_runtime) stack_addon=$($category.stack_addon) stack_test=$($category.stack_test) stack_game=$($category.stack_game) addon_a=$($category.addon_a) addon_b=$($category.addon_b) addon_c=$($category.addon_c) addon_d=$($category.addon_d) addon_e=$($category.addon_e) addon_f=$($category.addon_f) addon_other=$($category.addon_other) dm_export=$($category.dm_export) dm_preview=$($category.dm_preview) dm_editor=$($category.dm_editor) dm_settings=$($category.dm_settings) dm_other=$($category.dm_other) invalid_call=$($category.invalid_call) invalid_access=$($category.invalid_access) null_value=$($category.null_value) assets=$($category.assets) known_capture=$($category.known_capture) resource_exit=$($category.resource_exit) template=$($category.template) resource_tools=$($category.resource_tools) other=$($category.other)"
+              Write-Output "UF_WINDOWS_DIAGNOSTIC stage=$failure total=$total extension=$($category.extension) scripts=$($category.scripts) editor_update_parse=$($category.editor_update_parse) editor_update_http=$($category.editor_update_http) godot_parse=$($category.godot_parse) script_parse=$($category.script_parse) script_compile=$($category.script_compile) script_load=$($category.script_load) script_runtime=$($category.script_runtime) stack_addon=$($category.stack_addon) stack_test=$($category.stack_test) stack_game=$($category.stack_game) addon_a=$($category.addon_a) addon_b=$($category.addon_b) addon_c=$($category.addon_c) addon_d=$($category.addon_d) addon_e=$($category.addon_e) addon_f=$($category.addon_f) addon_other=$($category.addon_other) dm_export=$($category.dm_export) dm_preview=$($category.dm_preview) dm_editor=$($category.dm_editor) dm_settings=$($category.dm_settings) dm_other=$($category.dm_other) pc_panel=$($category.pc_panel) pc_updater=$($category.pc_updater) pc_viewfinder=$($category.pc_viewfinder) pc_editor=$($category.pc_editor) bee_debug=$($category.bee_debug) cleanup_frame=$($category.cleanup_frame) ready_frame=$($category.ready_frame) null_disconnect=$($category.null_disconnect) null_queue_free=$($category.null_queue_free) null_set_visibility=$($category.null_set_visibility) invalid_call=$($category.invalid_call) invalid_access=$($category.invalid_access) null_value=$($category.null_value) assets=$($category.assets) known_capture=$($category.known_capture) resource_exit=$($category.resource_exit) template=$($category.template) resource_tools=$($category.resource_tools) other=$($category.other)"
             }
             throw 'UF_WINDOWS_RESULT export_and_verified_extracted_startup=failed'
           }
