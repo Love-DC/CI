@@ -19,7 +19,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: a5ca14f46380942de67a50b4414102eb168fcb18
+          ref: 4b218076efe80c8abdf9771f2ab978afcfc3c620
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
@@ -39,7 +39,7 @@ jobs:
       - name: Import the approved Windows project privately
         shell: pwsh
         env:
-          EXPECTED_SHA: a5ca14f46380942de67a50b4414102eb168fcb18
+          EXPECTED_SHA: 4b218076efe80c8abdf9771f2ab978afcfc3c620
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
@@ -50,7 +50,7 @@ jobs:
             $sha = & git -C $source rev-parse HEAD 2>$null
             if ($LASTEXITCODE -ne 0 -or $sha -cne $env:EXPECTED_SHA) { throw 'unexpected source' }
             $scriptBlob = & git -C $source hash-object --path=godot/scripts/dev/test_fresh_first_meal.gd 'godot/scripts/dev/test_fresh_first_meal.gd' 2>$null
-            if ($LASTEXITCODE -ne 0 -or $scriptBlob -cne 'a94062434bde63b72b34a802c07318bb265d738c') { throw 'unexpected test script' }
+            if ($LASTEXITCODE -ne 0 -or $scriptBlob -cne '662b00c93096253a8fbecf4b2dfeadec2a347bf1') { throw 'unexpected test script' }
             if (Test-Path -LiteralPath (Join-Path $project '.godot')) { throw 'unexpected import cache' }
             New-Item -ItemType Directory -Path $work | Out-Null
             $tokens = $null
@@ -119,7 +119,7 @@ jobs:
                 opening = '^(official menu|formal menu button (ColoniesButton|CreateColony)|new colony enters world|live fresh two-founder map|normal new colony slot|no prebuilt cooking stock|real displayed 3x control|real 3x selected)( |$)'
                 building = '^(ordinary scout order|arrive while scouting|architect entry|natural legal site|real mouse blueprint|natural construction)( |$)'
                 foraging = '^(naturally visible marked berries|autonomous harvested berries reach bin)( |$)'
-                cooking = '^(scout returns to cooking door|cookstove back in sight|real cook four context action|real order enqueued|autonomous cooking puts a meal in the pantry)( |$)'
+                cooking = '^(scout returns to cooking door|scout reaches the cooking door|cookstove record matches completed order target|full recorded stove footprint is visible|screen hit matches the visible recorded stove|real cook four context action|real order enqueued|autonomous cooking puts a meal in the pantry)( |$)'
                 saving = '^(F5 checkpoints actual pantry and stove before order|visible pause control|pause preserves the first stocked meal|real F5 writes world|same pantry contains a meal on disk|write test witness)( |$)'
               }
               foreach ($phase in $allowed.Keys) {
@@ -128,7 +128,7 @@ jobs:
             }
             if ($stage -ceq 'cooking') {
               $fixed = @('return_rejected', 'return_not_arrived', 'stove_not_hit', 'stove_occluded',
-                'menu_not_offered', 'menu_not_delivered', 'order_not_enabled', 'no_worker_observed',
+                'stove_record_invalid', 'stove_footprint_not_visible', 'menu_not_offered', 'menu_not_delivered', 'order_not_enabled', 'no_worker_observed',
                 'worker_observed_no_input', 'input_carried_no_batch_progress', 'batch_advanced_not_stocked')
               $prefix = 'UF_FIRST_MEAL_COOK_DETAIL phase='
               $details = @($report -split '\r?\n' | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) })
@@ -145,9 +145,9 @@ jobs:
               throw 'test failed'
             }
             $strict = [regex]::Match($markers[0], '^UF_FIRST_MEAL_RESULT passed=([1-9][0-9]?) total=([1-9][0-9]?) failed=0$')
-            # 28 required; optional scout visits add 6; returning to the visible stove adds 2.
+            # 31 required; optional scout visits add 6; returning to the visible stove adds 2.
             if (-not $strict.Success -or $strict.Groups[1].Value -cne $strict.Groups[2].Value -or
-                $strict.Groups[1].Value -cnotin @('28', '30', '34', '36')) {
+                $strict.Groups[1].Value -cnotin @('31', '33', '37', '39')) {
               throw 'bad fixed result'
             }
             $count = [int]$strict.Groups[1].Value
