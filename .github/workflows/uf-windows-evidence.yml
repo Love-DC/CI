@@ -127,7 +127,7 @@ jobs:
             Write-Output "UF_WINDOWS_RESULT failure_stage=$failure"
             if ($failure -in @('import_bootstrap','import_retry','export','startup')) {
               # Only predeclared category counts; never print any log contents.
-              $category = [ordered]@{ extension=0; scripts=0; assets=0; known_capture=0; resource_exit=0; template=0; resource_tools=0; other=0 }
+              $category = [ordered]@{ extension=0; scripts=0; editor_update_parse=0; editor_update_http=0; godot_parse=0; assets=0; known_capture=0; resource_exit=0; template=0; resource_tools=0; other=0 }
               $total = 0
               try {
                 $outDir = Get-ChildItem -LiteralPath (Join-Path $source '.uf-tmp') -Directory -Filter 'windows-*' |
@@ -142,7 +142,10 @@ jobs:
                       'Capture not registered: ''beehave''\.' { $category.known_capture++; break }
                       '[0-9]+ resources still in use at exit' { $category.resource_exit++; break }
                       'GDExtension|dynamic library|DLL|entry point' { $category.extension++; break }
-                      'SCRIPT ERROR:|Parse Error|Failed to load script|Error parsing' { $category.scripts++; break }
+                      '^\s*ERROR: Parse error: [0-9]+\s*$' { $category.editor_update_parse++; break }
+                      '^\s*ERROR: HTTP Request error: [0-9]+\s*$' { $category.editor_update_http++; break }
+                      '^\s*Parse Error:|Error parsing' { $category.godot_parse++; break }
+                      'SCRIPT ERROR:|Parse Error|Failed to load script' { $category.scripts++; break }
                       'export template|missing template|template file' { $category.template++; break }
                       'rcedit|resource tool|application icon|code sign|signtool' { $category.resource_tools++; break }
                       'import|resource|file not found|unable to open' { $category.assets++; break }
@@ -153,7 +156,7 @@ jobs:
               } catch {
                 Write-Output 'UF_WINDOWS_DIAGNOSTIC log_unavailable'
               }
-              Write-Output "UF_WINDOWS_DIAGNOSTIC stage=$failure total=$total extension=$($category.extension) scripts=$($category.scripts) assets=$($category.assets) known_capture=$($category.known_capture) resource_exit=$($category.resource_exit) template=$($category.template) resource_tools=$($category.resource_tools) other=$($category.other)"
+              Write-Output "UF_WINDOWS_DIAGNOSTIC stage=$failure total=$total extension=$($category.extension) scripts=$($category.scripts) editor_update_parse=$($category.editor_update_parse) editor_update_http=$($category.editor_update_http) godot_parse=$($category.godot_parse) assets=$($category.assets) known_capture=$($category.known_capture) resource_exit=$($category.resource_exit) template=$($category.template) resource_tools=$($category.resource_tools) other=$($category.other)"
             }
             throw 'UF_WINDOWS_RESULT export_and_verified_extracted_startup=failed'
           }
