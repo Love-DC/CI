@@ -1,4 +1,4 @@
-name: UF First Meal Windows verification (evidence only)
+name: UF First Meal and Cold Continue Windows verification (evidence only)
 on:
   push:
     branches: [ci/uf-321-windows-evidence]
@@ -10,7 +10,7 @@ jobs:
   windows-evidence:
     if: github.repository == 'Love-DC/CI'
     runs-on: windows-2025
-    timeout-minutes: 18
+    timeout-minutes: 21
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,7 +19,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: 4b218076efe80c8abdf9771f2ab978afcfc3c620
+          ref: 9fc17642ee89219983f4b02106bced496d88df92
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
@@ -39,7 +39,7 @@ jobs:
       - name: Import the approved Windows project privately
         shell: pwsh
         env:
-          EXPECTED_SHA: 4b218076efe80c8abdf9771f2ab978afcfc3c620
+          EXPECTED_SHA: 9fc17642ee89219983f4b02106bced496d88df92
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
@@ -51,6 +51,8 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or $sha -cne $env:EXPECTED_SHA) { throw 'unexpected source' }
             $scriptBlob = & git -C $source hash-object --path=godot/scripts/dev/test_fresh_first_meal.gd 'godot/scripts/dev/test_fresh_first_meal.gd' 2>$null
             if ($LASTEXITCODE -ne 0 -or $scriptBlob -cne '662b00c93096253a8fbecf4b2dfeadec2a347bf1') { throw 'unexpected test script' }
+            $coldBlob = & git -C $source hash-object --path=godot/scripts/dev/test_first_meal_cold_continue.gd 'godot/scripts/dev/test_first_meal_cold_continue.gd' 2>$null
+            if ($LASTEXITCODE -ne 0 -or $coldBlob -cne 'e759d4705fc7fefc484af0a274e339854ac531f6') { throw 'unexpected cold script' }
             if (Test-Path -LiteralPath (Join-Path $project '.godot')) { throw 'unexpected import cache' }
             New-Item -ItemType Directory -Path $work | Out-Null
             $tokens = $null
@@ -71,89 +73,68 @@ jobs:
             } *> (Join-Path $work 'private-import-status.log')
           } catch { throw 'UF_FIRST_MEAL_COLD_IMPORT_CI result=failed' }
           Write-Output 'UF_FIRST_MEAL_COLD_IMPORT_CI result=passed'
-      - name: Verify first meal from a fresh colony privately
+      - name: Verify real first meal and independent Continue privately
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $work = Join-Path $env:RUNNER_TEMP ('uf-321-rendered-' + [Guid]::NewGuid().ToString('N'))
-          $profile = Join-Path $work ('uf-ci-first-meal-' + [Guid]::NewGuid().ToString('N'))
-          $local = Join-Path $work 'local'
-          $process = $null
-          $stage = 'setup'
-          $substage = 'unknown'
+          $phase = 'stocked'
           try {
+            $work = Join-Path $env:RUNNER_TEMP ('uf-first-meal-pair-' + [Guid]::NewGuid().ToString('N'))
+            $profile = Join-Path $work ('uf-ci-first-meal-' + [Guid]::NewGuid().ToString('N'))
+            $local = Join-Path $work 'local'
             New-Item -ItemType Directory -Path $profile, $local | Out-Null
-            $start = [System.Diagnostics.ProcessStartInfo]::new()
-            $start.FileName = $env:UF_GODOT
-            $start.UseShellExecute = $false
-            $start.RedirectStandardOutput = $true
-            $start.RedirectStandardError = $true
-            $start.Environment['APPDATA'] = $profile
-            $start.Environment['LOCALAPPDATA'] = $local
-            $start.Environment['UF_CI_FIRST_MEAL_PROFILE'] = $profile
             $project = Join-Path $env:GITHUB_WORKSPACE 'source/godot'
-            foreach ($arg in @('--windowed', '--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility',
-                '--resolution', '900x600', '--path', $project,
-                '--script', 'res://scripts/dev/test_fresh_first_meal.gd', '--', '--uf-first-meal')) {
-              $start.ArgumentList.Add($arg)
-            }
-            $process = [System.Diagnostics.Process]::Start($start)
-            $stage = 'unknown'
-            $stdout = $process.StandardOutput.ReadToEndAsync()
-            $stderr = $process.StandardError.ReadToEndAsync()
-            if (-not $process.WaitForExit(680000)) {
-              $process.Kill($true)
-              $process.WaitForExit()
-              throw 'timeout'
-            }
-            $report = $stdout.GetAwaiter().GetResult()
-            $errors = $stderr.GetAwaiter().GetResult()
-            # Map only candidate-authored known assertion labels, never relay a line.
-            $failureRows = @($errors -split '\r?\n' | Where-Object { $_.StartsWith('[UF_FIRST_MEAL_FAILED] ') })
-            if ($errors -match '(?m)^UF_FIRST_MEAL_REFUSED\s*$' -or
-                ($errors + $report) -match '(?m)^\s*(SCRIPT ERROR|Parse Error):') {
-              $stage = 'setup'
-            } elseif ($failureRows.Count -eq 1) {
-              $label = $failureRows[0].Substring('[UF_FIRST_MEAL_FAILED] '.Length)
-              $allowed = [ordered]@{
-                opening = '^(official menu|formal menu button (ColoniesButton|CreateColony)|new colony enters world|live fresh two-founder map|normal new colony slot|no prebuilt cooking stock|real displayed 3x control|real 3x selected)( |$)'
-                building = '^(ordinary scout order|arrive while scouting|architect entry|natural legal site|real mouse blueprint|natural construction)( |$)'
-                foraging = '^(naturally visible marked berries|autonomous harvested berries reach bin)( |$)'
-                cooking = '^(scout returns to cooking door|scout reaches the cooking door|cookstove record matches completed order target|full recorded stove footprint is visible|screen hit matches the visible recorded stove|real cook four context action|real order enqueued|autonomous cooking puts a meal in the pantry)( |$)'
-                saving = '^(F5 checkpoints actual pantry and stove before order|visible pause control|pause preserves the first stocked meal|real F5 writes world|same pantry contains a meal on disk|write test witness)( |$)'
-              }
-              foreach ($phase in $allowed.Keys) {
-                if ($label -cmatch $allowed[$phase]) { $stage = $phase; break }
-              }
-            }
-            if ($stage -ceq 'cooking') {
-              $fixed = @('return_rejected', 'return_not_arrived', 'stove_not_hit', 'stove_occluded',
-                'stove_record_invalid', 'stove_footprint_not_visible', 'menu_not_offered', 'menu_not_delivered', 'order_not_enabled', 'no_worker_observed',
-                'worker_observed_no_input', 'input_carried_no_batch_progress', 'batch_advanced_not_stocked')
-              $prefix = 'UF_FIRST_MEAL_COOK_DETAIL phase='
-              $details = @($report -split '\r?\n' | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) })
-              if ($details.Count -eq 1) {
-                $candidate = $details[0].Substring($prefix.Length)
-                # Copy a constant from the allowlist, not text from runner output.
-                foreach ($item in $fixed) { if ($item -ceq $candidate) { $substage = $item; break } }
+
+            function Invoke-TestProcess($script, $entryFlag, $timeout) {
+              $process = $null
+              try {
+                $start = [System.Diagnostics.ProcessStartInfo]::new()
+                $start.FileName = $env:UF_GODOT
+                $start.UseShellExecute = $false
+                $start.RedirectStandardOutput = $true
+                $start.RedirectStandardError = $true
+                $start.Environment['APPDATA'] = $profile
+                $start.Environment['LOCALAPPDATA'] = $local
+                $start.Environment['UF_CI_FIRST_MEAL_PROFILE'] = $profile
+                foreach ($arg in @('--windowed', '--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility',
+                    '--resolution', '900x600', '--path', $project, '--script', $script, '--', $entryFlag)) {
+                  $start.ArgumentList.Add($arg)
+                }
+                $process = [System.Diagnostics.Process]::Start($start)
+                $stdout = $process.StandardOutput.ReadToEndAsync()
+                $stderr = $process.StandardError.ReadToEndAsync()
+                if (-not $process.WaitForExit($timeout)) {
+                  $process.Kill($true)
+                  $process.WaitForExit()
+                  throw 'timeout'
+                }
+                $out = $stdout.GetAwaiter().GetResult()
+                $errors = $stderr.GetAwaiter().GetResult()
+                if ($process.ExitCode -ne 0 -or ($errors + $out) -match '(?m)^\s*(SCRIPT ERROR|Parse Error):') {
+                  throw 'test process did not succeed'
+                }
+                return @($out -split '\r?\n')
+              } finally {
+                if ($null -ne $process) { $process.Dispose() }
               }
             }
-            $stocked = @($report -split '\r?\n' | Where-Object { $_ -ceq 'UF_FIRST_MEAL_STOCKED' })
-            $markers = @($report -split '\r?\n' | Where-Object { $_.StartsWith('UF_FIRST_MEAL_RESULT ') })
-            if ($process.ExitCode -ne 0 -or $stocked.Count -ne 1 -or $markers.Count -ne 1 -or
-                ($errors + $report) -match '(?m)^\s*(SCRIPT ERROR|Parse Error):') {
-              throw 'test failed'
-            }
-            $strict = [regex]::Match($markers[0], '^UF_FIRST_MEAL_RESULT passed=([1-9][0-9]?) total=([1-9][0-9]?) failed=0$')
-            # 31 required; optional scout visits add 6; returning to the visible stove adds 2.
-            if (-not $strict.Success -or $strict.Groups[1].Value -cne $strict.Groups[2].Value -or
-                $strict.Groups[1].Value -cnotin @('31', '33', '37', '39')) {
-              throw 'bad fixed result'
-            }
+
+            $logs = @(Invoke-TestProcess 'res://scripts/dev/test_fresh_first_meal.gd' '--uf-first-meal' 680000)
+            $mark = @($logs | Where-Object { $_.StartsWith('UF_FIRST_MEAL_RESULT ') })
+            if ($mark.Count -ne 1 -or @($logs | Where-Object { $_ -ceq 'UF_FIRST_MEAL_STOCKED' }).Count -ne 1) { throw 'stocked marker' }
+            $strict = [regex]::Match($mark[0], '^UF_FIRST_MEAL_RESULT passed=(31|33|37|39) total=(31|33|37|39) failed=0$')
+            if (-not $strict.Success -or $strict.Groups[1].Value -cne $strict.Groups[2].Value) { throw 'stocked count' }
             $count = [int]$strict.Groups[1].Value
-            Write-Output "UF_FIRST_MEAL_CI result=passed checks=$count"
+            Write-Output "UF_FIRST_MEAL_PAIR phase=stocked result=passed checks=$count"
+
+            # The first process has exited and been disposed; only its isolated profile is reused.
+            $phase = 'continue'
+            $logs = @(Invoke-TestProcess 'res://scripts/dev/test_first_meal_cold_continue.gd' '--uf-first-meal-cold' 185000)
+            $mark = @($logs | Where-Object { $_.StartsWith('UF_FIRST_MEAL_COLD_RESULT ') })
+            if ($mark.Count -ne 1 -or $mark[0] -cne 'UF_FIRST_MEAL_COLD_RESULT passed=10 total=10 failed=0' -or
+                @($logs | Where-Object { $_ -ceq 'UF_FIRST_MEAL_COLD_RESTORED' }).Count -ne 1 -or
+                @($logs | Where-Object { $_ -ceq 'UF_FIRST_MEAL_COLD_EATEN' }).Count -ne 1) { throw 'continue markers' }
+            Write-Output 'UF_FIRST_MEAL_PAIR phase=continue result=passed checks=10'
           } catch {
-            throw "UF_FIRST_MEAL_CI result=failed phase=$stage detail=$substage"
-          } finally {
-            if ($null -ne $process) { $process.Dispose() }
+            throw "UF_FIRST_MEAL_PAIR phase=$phase result=failed"
           }
