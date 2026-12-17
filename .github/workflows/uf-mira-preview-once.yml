@@ -11,13 +11,13 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 45
     env:
-      EXPECTED_SHA: '604fffedba9f8d39fa5980be07ec8935afc584d7'
+      EXPECTED_SHA: '5ccf600e1a82b2dc438953a7314113d3c467368f'
     steps:
       - name: Checkout fixed private candidate read-only
         uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: 604fffedba9f8d39fa5980be07ec8935afc584d7
+          ref: 5ccf600e1a82b2dc438953a7314113d3c467368f
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
@@ -93,7 +93,7 @@ jobs:
             $testArguments = @('-m', 'unittest', 'discover', '-s', 'tools', '-p', 'test_mira_windows_preview.py')
             $unit = Start-Process -FilePath $python -ArgumentList $testArguments -WorkingDirectory $source -RedirectStandardOutput (Join-Path $work 'unit-out.txt') -RedirectStandardError (Join-Path $work 'unit-err.txt') -Wait -PassThru
             $phase = 'unit_tests'
-            if ($unit.ExitCode -ne 0 -or -not (Select-String -LiteralPath (Join-Path $work 'unit-err.txt') -Pattern '^Ran 9 tests in' -Quiet)) { throw 'unit tests failed' }
+            if ($unit.ExitCode -ne 0 -or -not (Select-String -LiteralPath (Join-Path $work 'unit-err.txt') -Pattern '^Ran 12 tests in' -Quiet)) { throw 'unit tests failed' }
             Write-Output 'UF_MIRA_WINDOWS_UNIT result=passed'
 
             $phase = 'mira_stage'
@@ -106,6 +106,30 @@ jobs:
             if ($probe.ExitCode -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $stage 'catalog.json') -PathType Leaf)) {
               throw 'UF MIRA stage failed'
             }
+
+            $phase = 'mira_inventory'
+            $review = Join-Path $work 'inventory-private.json'
+            $inventoryArguments = @(('"' + $toolPath + '"'), ('"' + $zip + '"'),
+                                    '--inventory', '--revision', $env:EXPECTED_SHA,
+                                    '--sha256', $digest, '--sequence', '1')
+            $scan = Start-Process -FilePath $python -ArgumentList $inventoryArguments -WorkingDirectory $source -RedirectStandardOutput $review -RedirectStandardError (Join-Path $work 'inventory-err.txt') -Wait -PassThru
+            if ($scan.ExitCode -ne 0) { throw 'UF inventory failed' }
+            $receipt = Get-Content -LiteralPath $review -Raw | ConvertFrom-Json -AsHashtable
+            if ($receipt.kind -cne 'uf-windows-inventory-only' -or $receipt.approved -isnot [bool] -or
+                $receipt.approved -or $receipt.app_id -cne 'unbroken-frontier' -or
+                $receipt.channel -cne 'preview' -or $receipt.sequence -ne 1 -or
+                $receipt.source_revision -cne $env:EXPECTED_SHA -or $receipt.sha256 -cne $digest.ToLowerInvariant() -or
+                $receipt.entrypoint -cne 'UnbrokenFrontier.exe' -or $receipt.entrypoint_sha256 -cnotmatch '^[0-9a-f]{64}$' -or
+                $receipt.ContainsKey('publisher_sha256') -or $receipt.ContainsKey('scope') -or
+                $receipt.sidecars -isnot [System.Collections.IDictionary] -or
+                -not $receipt.sidecars.ContainsKey('UnbrokenFrontier.pck') -or
+                -not $receipt.sidecars.ContainsKey('PLAYTEST.txt')) {
+              throw 'unexpected inventory receipt'
+            }
+            foreach ($hash in $receipt.sidecars.Values) {
+              if ($hash -isnot [string] -or $hash -cnotmatch '^[0-9a-f]{64}$') { throw 'invalid member digest' }
+            }
+            Write-Output "UF_MIRA_WINDOWS_INVENTORY result=passed sidecars=$($receipt.sidecars.Count)"
           } catch {
             # Fixed labels only: never expose private exceptions/logs/paths.
             throw ('UF_MIRA_WINDOWS_PREFLIGHT result=failed phase=' + $phase)
