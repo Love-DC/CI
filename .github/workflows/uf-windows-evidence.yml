@@ -99,57 +99,7 @@ jobs:
             $failed = $true
           }
           try {
-            if (Select-String -LiteralPath (Join-Path $work 'stdout.txt') -Pattern '^UF_WINDOWS_COLD_RETRY known_translation_only=true\s*            $failure = 'process_or_preflight'
-            $rules = [ordered]@{
-              'clean_checkout' = 'Build from a clean Git worktree'
-              'engine_version' = 'Expected Godot 4'
-              'import' = 'Godot import (failed|logged errors)'
-              'export' = 'Godot export (failed|logged errors)'
-              'package_layout' = 'Missing or empty output|not a Windows|Invalid Windows PE'
-              'extracted_package' = 'Missing or changed file after extracting'
-              'startup' = 'Packaged game (did not|exited)'
-            }
-            $stderr = Join-Path $work 'stderr.txt'
-            if (Test-Path -LiteralPath $stderr -PathType Leaf) {
-              foreach ($rule in $rules.GetEnumerator()) {
-                if (Select-String -LiteralPath $stderr -Pattern $rule.Value -Quiet) {
-                  $failure = $rule.Key
-                  break
-                }
-              }
-            }
-            Write-Output "UF_WINDOWS_RESULT failure_stage=$failure"
-            if ($failure -eq 'import') {
-              # Only predeclared category counts; never print any log contents.
-              $category = [ordered]@{ extension=0; scripts=0; assets=0; known_capture=0; resource_exit=0; other=0 }
-              $total = 0
-              try {
-                $outDir = Get-ChildItem -LiteralPath (Join-Path $source '.uf-tmp') -Directory -Filter 'windows-*' |
-                  Sort-Object LastWriteTime -Descending | Select-Object -First 1
-                if ($null -ne $outDir) {
-                  $log = Join-Path $outDir.FullName 'import.log'
-                  foreach ($line in Get-Content -LiteralPath $log -ErrorAction Stop) {
-                    if ($line -notmatch '^\s*(SCRIPT ERROR|ERROR|Parse Error):') { continue }
-                    $total++
-                    switch -Regex ($line) {
-                      'Capture not registered: ''beehave''\.' { $category.known_capture++; break }
-                      '[0-9]+ resources still in use at exit' { $category.resource_exit++; break }
-                      'GDExtension|dynamic library|DLL|entry point' { $category.extension++; break }
-                      'SCRIPT ERROR:|Parse Error|Failed to load script|Error parsing' { $category.scripts++; break }
-                      'import|resource|file not found|unable to open' { $category.assets++; break }
-                      default { $category.other++; break }
-                    }
-                  }
-                }
-              } catch {
-                Write-Output 'UF_WINDOWS_IMPORT diagnostic_log_unavailable'
-              }
-              Write-Output "UF_WINDOWS_IMPORT total=$total extension=$($category.extension) scripts=$($category.scripts) assets=$($category.assets) known_capture=$($category.known_capture) resource_exit=$($category.resource_exit) other=$($category.other)"
-            }
-            throw 'UF_WINDOWS_RESULT export_and_verified_extracted_startup=failed'
-          }
-          Write-Output 'UF_WINDOWS_RESULT export_and_verified_extracted_startup=passed'
- -Quiet) {
+            if (Select-String -LiteralPath (Join-Path $work 'stdout.txt') -Pattern '^UF_WINDOWS_COLD_RETRY known_translation_only=true\s*$' -Quiet) {
               Write-Output 'UF_WINDOWS_RESULT known_cold_translation_retry=true'
             }
           } catch { Write-Output 'UF_WINDOWS_RESULT retry_marker_unavailable' }
