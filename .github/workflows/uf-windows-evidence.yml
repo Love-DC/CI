@@ -1,7 +1,7 @@
-name: UF gameplay batch 2 Windows verification (evidence only)
+name: UF survival Windows verification (evidence only)
 on:
   push:
-    branches: [ci/uf-windows-gameplay-evidence-2]
+    branches: [ci/uf-windows-survival-evidence]
     paths:
       - 'requests/uf-windows-evidence.json'
       - '.github/workflows/uf-windows-evidence.yml'
@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -ne 1 -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '35730f4127544d5ee819dd8cd5f92c3cac2571fd') {
+          if ($request.source_sha -cne '50a8844c3a289c543622532cb09a78fc761ebda0') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -50,34 +50,21 @@ jobs:
           $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64_console.exe'
           if (!(Test-Path -LiteralPath $engine -PathType Leaf)) { throw 'Verified editor executable missing.' }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
-      - name: Run four isolated Windows gameplay witnesses
+      - name: Run three isolated Windows survival witnesses
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
           $project = Join-Path $source 'godot'
-          $work = Join-Path $env:RUNNER_TEMP ('uf-gameplay2-' + [Guid]::NewGuid().ToString('N'))
-          $base = '57ee40fa412bd8b1212cbc7a657da4d1b873d176'
+          $work = Join-Path $env:RUNNER_TEMP ('uf-survival-' + [Guid]::NewGuid().ToString('N'))
+          $base = 'da4fa67a80801f5e08c533b3a7f053874110d9cf'
           $expected = @{
-            'godot/scripts/dev/colony_exploration.gd' = '4f3abd535497ed2229af12442341bdb0cc13c2cc'
-            'godot/localization/unbroken_frontier.csv' = '8e8d82ec2902f2d74b2cd8bb701a54fff959d5f2'
-            'godot/scripts/dev/colonist.gd' = '0611276aa4a3081a8905d2c4fe211daaeaab0be1'
-            'godot/scripts/dev/test_manual_pantry_deposit.gd' = 'db89d3e94e56861746d3c399790ad222ff78519f'
-            'godot/scripts/dev/test_finite_order_completion.gd' = '57e9e115c48e177324ccab6a8399fc8c03a76db6'
-            'godot/scripts/world/ore_view.gd' = '090ec71fed767af578d66eaa6a3d203e08db994e'
-            'godot/scripts/world/plant_view.gd' = '293dde4d61da5af2588e37925cc8dc12351dbd49'
-            'godot/scripts/world/tree_view.gd' = '25ec86cc13199c164918f23a8b8422e0266107c5'
-            'godot/scripts/dev/test_food_threshold_card.gd' = 'c09967ad0e38a658ebd42b09a3b498554f9ec432'
-            'godot/scripts/ui/player_hud.gd' = 'a5c1fb8676db7b584913744867a0d8aef93599f2'
-            'godot/scripts/ui/player_text.gd' = 'd781a0dbbedca6434c5c73d5603798e46781dd69'
+            'godot/scripts/dev/colony_exploration.gd' = '85d11ab89c81527e53de68314c7208be0f07c538'
             'godot/scripts/dev/finite_test_profile_guard.gd' = '445ca3bb14b013c950ff376f21925db229d7ee3c'
-            'godot/scripts/dev/temp_order_to_stock.gd' = '04d82589d3915d2ff1035698435e3d09a8191022'
-            'godot/layer_probe.gd' = '703e90a5d516d04682222ded9cfc9ad05219d232'
-          }
-          $baseViews = @{
-            'godot/scripts/world/ore_view.gd' = '22f0a346ba3b3b31959172afd551b3aa6457dfcf'
-            'godot/scripts/world/plant_view.gd' = 'ffe94110cca5a36ae98c0f052693e3e44a5d218d'
-            'godot/scripts/world/tree_view.gd' = 'cb564ecd3aac2e010e8fb83daa3855a5a824cd08'
+            'godot/scripts/dev/test_food_underfoot.gd' = '8393b68f1e3b35a8e29f357c0bfe91e25e917b76'
+            'godot/scripts/dev/test_rest_after_two.gd' = '0654838100e8e67703202e39bafd8718132fa041'
+            'godot/scripts/dev/test_food_ground_window.gd' = 'ae87140d0e92b225714909e67f0dad6ab1c7a277'
+            'godot/scripts/dev/test_food_ground_window_over16_underfoot.gd' = '06f4051c89a5bc9ca4044d706f04d36ea7b9571c'
           }
           function Start-PrivateProcess([string]$exe, [string[]]$arguments, [hashtable]$envMap,
                                         [string]$copyStdout = '') {
@@ -144,21 +131,10 @@ jobs:
             $markers = @($result.out -split '\r?\n' | Where-Object { $_.StartsWith($prefix) })
             if ($markers.Count -ne 1 -or $markers[0] -cne $exact) { throw 'wrong check count' }
           }
-          function Layer-Witness([string]$projectPath) {
-            $result = Invoke-Engine $projectPath 'uf-layer-sample-' '' @('--headless','--fixed-fps','60','--script','res://layer_probe.gd')
-            Assert-CleanResult $result
-            $pixels = [regex]::Matches($result.out, '(?m)^VISUAL ([0-9a-f]{64})\r?$')
-            $saved = [regex]::Matches($result.out, '(?m)^PACKED ([0-9a-f]{64}) unchanged=true\r?$')
-            $drawn = [regex]::Matches($result.out, '(?m)^DRAWN \[([1-9][0-9]*), ([1-9][0-9]*), ([1-9][0-9]*)\]\r?$')
-            if ($pixels.Count -ne 1 -or $saved.Count -ne 1 -or $drawn.Count -ne 1) { throw 'missing overlay witness' }
-            return "$($pixels[0].Groups[1].Value)/$($saved[0].Groups[1].Value)/$($drawn[0].Value.Trim())"
-          }
           $sharedReady = $false
-          $baselineReady = $false
-          $oldProject = Join-Path $work 'baseline'
           try {
             $sha = & git -C $source rev-parse HEAD 2>$null
-            if ($LASTEXITCODE -ne 0 -or $sha -cne '35730f4127544d5ee819dd8cd5f92c3cac2571fd') { throw 'unexpected source' }
+            if ($LASTEXITCODE -ne 0 -or $sha -cne '50a8844c3a289c543622532cb09a78fc761ebda0') { throw 'unexpected source' }
             $parent = & git -C $source rev-parse 'HEAD^' 2>$null
             if ($LASTEXITCODE -ne 0 -or $parent -cne $base) { throw 'unexpected parent' }
             foreach ($file in $expected.Keys) {
@@ -176,63 +152,48 @@ jobs:
             if ($errors.Count -ne 0 -or $entry.Count -ne 1) { throw 'cold import helper unavailable' }
             . ([scriptblock]::Create($entry[0].Extent.Text))
             New-Item -ItemType Directory -Path $work | Out-Null
-            try {
-              Copy-Item -LiteralPath $project -Destination $oldProject -Recurse
-              foreach ($file in $baseViews.Keys) {
-                $target = Join-Path $oldProject ($file.Substring(6))
-                $old = Start-PrivateProcess 'git' @('-C',$source,'show',"$($base):$file") @{} $target
-                $hash = & git -C $source hash-object -- $target 2>$null
-                if ($old.code -ne 0 -or $LASTEXITCODE -ne 0 -or $hash -cne $baseViews[$file]) { throw 'unexpected old overlay' }
-              }
-              $baselineReady = $true
-            } catch {}
             Import-Project $project 'candidate'
             $sharedReady = $true
           } catch {}
-          $status = [ordered]@{pantry=$false; order=$false; card=$false; overlay=$false}
+          $status = [ordered]@{underfoot=$false; rest=$false; over16=$false}
           if ($sharedReady) {
             try {
-              $p = Invoke-Engine $project 'uf-ci-manual-pantry-' 'UF_CI_MANUAL_PANTRY_PROFILE' @(
-                '--headless','--fixed-fps','30','--script','res://scripts/dev/test_manual_pantry_deposit.gd',
-                '--','--uf-manual-pantry')
-              Assert-Count $p 'UF_MANUAL_PANTRY passed=' 'UF_MANUAL_PANTRY passed=25 total=25'
-              $status.pantry = $true
+              $r = Invoke-Engine $project 'uf-ci-food-underfoot-' 'UF_CI_FOOD_UNDERFOOT_PROFILE' @(
+                '--headless','--audio-driver','Dummy','--fixed-fps','30',
+                '--script','res://scripts/dev/test_food_underfoot.gd','--','--uf-food-underfoot')
+              Assert-Count $r 'UF_FOOD_UNDERFOOT passed=' 'UF_FOOD_UNDERFOOT passed=13 total=13'
+              $status.underfoot = $true
             } catch {}
             try {
-              $p = Invoke-Engine $project 'uf-order-stock-' '' @(
-                '--headless','--fixed-fps','60','--script','res://scripts/dev/temp_order_to_stock.gd')
-              Assert-Count $p 'UF_ORDER_TO_STOCK passed=' 'UF_ORDER_TO_STOCK passed=11 total=11'
-              $status.order = $true
+              $r = Invoke-Engine $project 'uf-ci-rest-after-two-' 'UF_CI_REST_AFTER_TWO_PROFILE' @(
+                '--headless','--audio-driver','Dummy','--fixed-fps','30',
+                '--script','res://scripts/dev/test_rest_after_two.gd','--','--uf-rest-after-two','chain')
+              Assert-Count $r 'UF_REST_AFTER_TWO mode=' 'UF_REST_AFTER_TWO mode=chain passed=8 total=8'
+              $status.rest = $true
             } catch {}
             try {
-              $p = Invoke-Engine $project 'uf-ci-food-threshold-card-' 'UF_CI_FOOD_CARD_PROFILE' @(
-                '--audio-driver','Dummy','--rendering-method','gl_compatibility','--resolution','900x600',
-                '--fixed-fps','60','--script','res://scripts/dev/test_food_threshold_card.gd',
-                '--','--uf-food-threshold-card')
-              Assert-Count $p 'UF_FOOD_THRESHOLD_CARD passed=' 'UF_FOOD_THRESHOLD_CARD passed=19 total=19'
-              $status.card = $true
+              $r = Invoke-Engine $project 'uf-ci-food-ground-window-' 'UF_CI_FOOD_GROUND_WINDOW_PROFILE' @(
+                '--headless','--audio-driver','Dummy','--fixed-fps','30',
+                '--script','res://scripts/dev/test_food_ground_window_over16_underfoot.gd',
+                '--','--uf-food-ground-window','underfoot')
+              Assert-Count $r 'UF_FOOD_GROUND_WINDOW mode=' 'UF_FOOD_GROUND_WINDOW mode=underfoot passed=11 total=11'
+              $status.over16 = $true
             } catch {}
-            if ($baselineReady) {
-              try {
-                Import-Project $oldProject 'baseline'
-                if ((Layer-Witness $oldProject) -cne (Layer-Witness $project)) { throw 'overlay witnesses differ' }
-                $status.overlay = $true
-              } catch {}
-            }
           }
+          if ($sharedReady) { Write-Output 'UF_SURVIVAL import_ready=true' }
+          else { Write-Output 'UF_SURVIVAL import_ready=false' }
           $anyFailure = $false
           foreach ($phase in $status.Keys) {
             if ($status[$phase]) {
               $fixed = switch ($phase) {
-                'pantry' { 'checks=25' }
-                'order' { 'checks=11' }
-                'card' { 'checks=19' }
-                'overlay' { 'state_equal=true' }
+                'underfoot' { 'checks=13' }
+                'rest' { 'checks=8' }
+                'over16' { 'checks=11' }
               }
-              Write-Output "UF_GAMEPLAY2 stage=$phase result=passed $fixed"
+              Write-Output "UF_SURVIVAL stage=$phase result=passed $fixed"
             } else {
               $anyFailure = $true
-              Write-Output "UF_GAMEPLAY2 stage=$phase result=failed"
+              Write-Output "UF_SURVIVAL stage=$phase result=failed"
             }
           }
           if ($anyFailure) { exit 1 }
