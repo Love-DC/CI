@@ -1,7 +1,7 @@
-name: UF Storage Windows verification (evidence only)
+name: UF drill and research verification (evidence only)
 on:
   push:
-    branches: [ci/uf-310-windows-evidence]
+    branches: [ci/uf-316-317-windows-evidence]
     paths:
       - 'requests/uf-windows-evidence.json'
       - '.github/workflows/uf-windows-evidence.yml'
@@ -11,33 +11,17 @@ jobs:
   windows-evidence:
     if: github.repository == 'Love-DC/CI'
     runs-on: windows-2025
-    timeout-minutes: 14
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Validate the fixed request
-        id: request
+      - name: Validate both fixed private revisions
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
-          if ($request.Count -ne 1 -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
-            throw 'Expected only an exact source SHA.'
-          }
-          if ($request.source_sha -cne '39d00afef69129364bfc28e173977b7cbdf8792b') {
-            throw 'Source SHA not approved by this workflow revision.'
-          }
-          "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
-      - name: Checkout approved private source read-only
-        uses: actions/checkout@v4
-        with:
-          repository: Love-DC/Unbroken-Frontier
-          ref: ${{ steps.request.outputs.sha }}
-          token: ${{ secrets.UF_SOURCE_TOKEN }}
-          path: source
-          fetch-depth: 1
-          persist-credentials: false
+          if ($request.Count -ne 2 -or $request.drill -cne '1ad38da96dcc51c5ddf19e076fbc6f2598c2663c' -or $request.research -cne 'd54e7faacfb9e15147e8162e21880b5d1200dee5') { throw 'Unexpected private revisions.' }
       - name: Provision verified Windows editor
         shell: pwsh
         run: |
@@ -50,21 +34,32 @@ jobs:
           $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64_console.exe'
           if (!(Test-Path -LiteralPath $engine -PathType Leaf)) { throw 'Verified editor executable missing.' }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
-      - name: Import the approved Windows project privately
+      - name: Checkout approved private drill source read-only
+        uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: 1ad38da96dcc51c5ddf19e076fbc6f2598c2663c
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          path: source-drill
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Import the approved drill project privately
         shell: pwsh
         env:
-          EXPECTED_SHA: ${{ steps.request.outputs.sha }}
+          EXPECTED_SHA: 1ad38da96dcc51c5ddf19e076fbc6f2598c2663c
         run: |
           $ErrorActionPreference = 'Stop'
-          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source-drill'
           $project = Join-Path $source 'godot'
-          $work = Join-Path $env:RUNNER_TEMP 'uf-310-private'
+          $work = Join-Path $env:RUNNER_TEMP 'uf-316-private'
           $engine = $env:UF_GODOT
           try {
             $sha = & git -C $source rev-parse HEAD 2>$null
             if ($LASTEXITCODE -ne 0 -or $sha -cne $env:EXPECTED_SHA) { throw 'unexpected source' }
             if (Test-Path -LiteralPath (Join-Path $project '.godot')) { throw 'unexpected import cache' }
-            New-Item -ItemType Directory -Path $work | Out-Null
+            $env:APPDATA = Join-Path $work 'editor-roaming'
+            $env:LOCALAPPDATA = Join-Path $work 'editor-local'
+            New-Item -ItemType Directory -Path $env:APPDATA, $env:LOCALAPPDATA | Out-Null
             $tokens = $null
             $errors = $null
             $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $source 'tools/build-windows.ps1'), [ref]$tokens, [ref]$errors)
@@ -81,16 +76,16 @@ jobs:
               & $engine --headless --path $project --editor --import --log-file $log *> (Join-Path $work 'private-console.log')
               return $LASTEXITCODE
             } *> (Join-Path $work 'private-import-status.log')
-          } catch { throw 'UF_STORAGE_COLD_IMPORT_CI result=failed' }
-          Write-Output 'UF_STORAGE_COLD_IMPORT_CI result=passed'
-      - name: Verify existing full Storage regression privately
+          } catch { throw 'UF_DRILL_COLD_IMPORT_CI result=failed' }
+          Write-Output 'UF_DRILL_COLD_IMPORT_CI result=passed'
+      - name: Verify drill regression privately
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $work = Join-Path $env:RUNNER_TEMP 'uf-310-private'
+          $work = Join-Path $env:RUNNER_TEMP 'uf-316-private'
           $process = $null
           try {
-            $profile = Join-Path $work 'roaming'
+            $profile = Join-Path $work ('uf-drill-feedback-' + [Guid]::NewGuid().ToString('N'))
             $local = Join-Path $work 'local'
             New-Item -ItemType Directory -Path $profile, $local | Out-Null
             $start = [System.Diagnostics.ProcessStartInfo]::new()
@@ -100,8 +95,8 @@ jobs:
             $start.RedirectStandardError = $true
             $start.Environment['APPDATA'] = $profile
             $start.Environment['LOCALAPPDATA'] = $local
-            $project = Join-Path $env:GITHUB_WORKSPACE 'source/godot'
-            foreach ($arg in @('--headless', '--fixed-fps', '60', '--path', $project, 'res://scenes/dev/storage_test.tscn', '--', '--uf-storage-mode=full')) {
+            $project = Join-Path $env:GITHUB_WORKSPACE 'source-drill/godot'
+            foreach ($arg in @('--headless', '--fixed-fps', '60', '--path', $project, '--script', 'res://scripts/dev/test_drill_outlet.gd')) {
               $start.ArgumentList.Add($arg)
             }
             $process = [System.Diagnostics.Process]::Start($start)
@@ -111,17 +106,103 @@ jobs:
               try { $process.Kill($true) } catch {}
               throw 'timed out'
             }
-            $expected = '[UF_SUITE_RESULT] suite=direct total=120 passed=120 failed=0 ok=true'
+            $expected = 'DRILL_OUTLET_RESULT 12/12'
             $markers = @($stdout.GetAwaiter().GetResult() -split '\r?\n' |
-              Where-Object { $_.StartsWith('[UF_SUITE_RESULT]') })
+              Where-Object { $_.StartsWith('DRILL_OUTLET_RESULT') })
             $errors = $stderr.GetAwaiter().GetResult()
             if ($process.ExitCode -ne 0 -or $markers.Count -ne 1 -or $markers[0] -cne $expected -or
                 $errors -match '(?m)^\s*(SCRIPT ERROR|Parse Error):') {
               throw 'test failed'
             }
           } catch {
-            throw 'UF_STORAGE_FULL_CI result=failed'
+            throw 'UF_DRILL_CI result=failed'
           } finally {
             if ($null -ne $process) { $process.Dispose() }
           }
-          Write-Output 'UF_STORAGE_FULL_CI result=passed checks=120'
+          Write-Output 'UF_DRILL_CI result=passed checks=12'
+      - name: Checkout approved private research source read-only
+        uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: d54e7faacfb9e15147e8162e21880b5d1200dee5
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          path: source-research
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Import the approved research project privately
+        shell: pwsh
+        env:
+          EXPECTED_SHA: d54e7faacfb9e15147e8162e21880b5d1200dee5
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source-research'
+          $project = Join-Path $source 'godot'
+          $work = Join-Path $env:RUNNER_TEMP 'uf-317-private'
+          $engine = $env:UF_GODOT
+          try {
+            $sha = & git -C $source rev-parse HEAD 2>$null
+            if ($LASTEXITCODE -ne 0 -or $sha -cne $env:EXPECTED_SHA) { throw 'unexpected source' }
+            if (Test-Path -LiteralPath (Join-Path $project '.godot')) { throw 'unexpected import cache' }
+            $env:APPDATA = Join-Path $work 'editor-roaming'
+            $env:LOCALAPPDATA = Join-Path $work 'editor-local'
+            New-Item -ItemType Directory -Path $env:APPDATA, $env:LOCALAPPDATA | Out-Null
+            $tokens = $null
+            $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $source 'tools/build-windows.ps1'), [ref]$tokens, [ref]$errors)
+            $helpers = @($ast.FindAll({
+              param($node)
+              $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Invoke-UfColdImport'
+            }, $false))
+            if ($errors.Count -ne 0 -or $helpers.Count -ne 1) { throw 'cold import helper unavailable' }
+            . ([scriptblock]::Create($helpers[0].Extent.Text))
+            $bootstrap = Join-Path $work 'bootstrap.log'
+            $final = Join-Path $work 'import.log'
+            Invoke-UfColdImport -BootstrapLog $bootstrap -FinalLog $final -ImportOnce {
+              param([string]$log)
+              & $engine --headless --path $project --editor --import --log-file $log *> (Join-Path $work 'private-console.log')
+              return $LASTEXITCODE
+            } *> (Join-Path $work 'private-import-status.log')
+          } catch { throw 'UF_RESEARCH_COLD_IMPORT_CI result=failed' }
+          Write-Output 'UF_RESEARCH_COLD_IMPORT_CI result=passed'
+      - name: Verify research regression privately
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'uf-317-private'
+          $process = $null
+          try {
+            $profile = Join-Path $work ('uf-research-feedback-' + [Guid]::NewGuid().ToString('N'))
+            $local = Join-Path $work 'local'
+            New-Item -ItemType Directory -Path $profile, $local | Out-Null
+            $start = [System.Diagnostics.ProcessStartInfo]::new()
+            $start.FileName = $env:UF_GODOT
+            $start.UseShellExecute = $false
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            $start.Environment['APPDATA'] = $profile
+            $start.Environment['LOCALAPPDATA'] = $local
+            $project = Join-Path $env:GITHUB_WORKSPACE 'source-research/godot'
+            foreach ($arg in @('--headless', '--fixed-fps', '60', '--path', $project, '--script', 'res://scripts/dev/test_research_completion_feedback.gd')) {
+              $start.ArgumentList.Add($arg)
+            }
+            $process = [System.Diagnostics.Process]::Start($start)
+            $stdout = $process.StandardOutput.ReadToEndAsync()
+            $stderr = $process.StandardError.ReadToEndAsync()
+            if (-not $process.WaitForExit(240000)) {
+              try { $process.Kill($true) } catch {}
+              throw 'timed out'
+            }
+            $expected = 'UF_RESEARCH_FEEDBACK passed=7 total=7'
+            $markers = @($stdout.GetAwaiter().GetResult() -split '\r?\n' |
+              Where-Object { $_.StartsWith('UF_RESEARCH_FEEDBACK') })
+            $errors = $stderr.GetAwaiter().GetResult()
+            if ($process.ExitCode -ne 0 -or $markers.Count -ne 1 -or $markers[0] -cne $expected -or
+                $errors -match '(?m)^\s*(SCRIPT ERROR|Parse Error):') {
+              throw 'test failed'
+            }
+          } catch {
+            throw 'UF_RESEARCH_CI result=failed'
+          } finally {
+            if ($null -ne $process) { $process.Dispose() }
+          }
+          Write-Output 'UF_RESEARCH_CI result=passed checks=7'
