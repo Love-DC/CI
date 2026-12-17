@@ -1,7 +1,7 @@
-name: UF Windows verification (evidence only)
+name: UF Storage Windows verification (evidence only)
 on:
   push:
-    branches: [ci/uf-309-windows-evidence]
+    branches: [ci/uf-310-windows-evidence]
     paths:
       - 'requests/uf-windows-evidence.json'
       - '.github/workflows/uf-windows-evidence.yml'
@@ -11,7 +11,7 @@ jobs:
   windows-evidence:
     if: github.repository == 'Love-DC/CI'
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -ne 1 -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '6c01aed3a659b866bf5ff9de864f3d0027e82f22') {
+          if ($request.source_sha -cne '39d00afef69129364bfc28e173977b7cbdf8792b') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -38,217 +38,56 @@ jobs:
           path: source
           fetch-depth: 1
           persist-credentials: false
-      - name: Provision verified Godot 4.7.2
+      - name: Provision verified Windows editor
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $version = '4.7.2-stable'
-          $release = 'https://github.com/godotengine/godot/releases/download/' + $version
-          $assets = @{
-            'Godot_v4.7.2-stable_win64.exe.zip' = '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953'
-            'Godot_v4.7.2-stable_export_templates.tpz' = 'f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011'
-          }
-          foreach ($asset in $assets.GetEnumerator()) {
-            $file = Join-Path $env:RUNNER_TEMP $asset.Key
-            Invoke-WebRequest -Uri "$release/$($asset.Key)" -OutFile $file
-            if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $asset.Value) {
-              throw 'Official release asset failed SHA-256 verification.'
-            }
-          }
+          $archive = Join-Path $env:RUNNER_TEMP 'uf-editor.zip'
           $editor = Join-Path $env:RUNNER_TEMP 'uf-editor'
-          $templates = Join-Path $env:RUNNER_TEMP 'uf-templates'
-          Expand-Archive -LiteralPath (Join-Path $env:RUNNER_TEMP 'Godot_v4.7.2-stable_win64.exe.zip') -DestinationPath $editor
-          [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $env:RUNNER_TEMP 'Godot_v4.7.2-stable_export_templates.tpz'), $templates)
-          $target = Join-Path $env:APPDATA 'Godot/export_templates/4.7.2.stable'
-          New-Item -ItemType Directory -Path $target -Force | Out-Null
-          Copy-Item -Path (Join-Path $templates 'templates/*') -Destination $target -Recurse -Force
+          Invoke-WebRequest -Uri 'https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip' -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953') { throw 'Verified editor digest check failed.' }
+          Expand-Archive -LiteralPath $archive -DestinationPath $editor
           $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64_console.exe'
-          if (!(Test-Path -LiteralPath $engine -PathType Leaf) -or !(Test-Path -LiteralPath (Join-Path $target 'windows_release_x86_64.exe') -PathType Leaf)) {
-            throw 'Expected Windows editor or release template missing.'
-          }
+          if (!(Test-Path -LiteralPath $engine -PathType Leaf)) { throw 'Verified editor executable missing.' }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
-      - name: Verify Windows build privately inside runner
+      - name: Import the approved Windows project privately
         shell: pwsh
         env:
           EXPECTED_SHA: ${{ steps.request.outputs.sha }}
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
-          $sha = (& git -C $source rev-parse HEAD 2>$null)
-          if ($LASTEXITCODE -ne 0 -or $sha -cne $env:EXPECTED_SHA) {
-            throw 'Private checkout did not match approved source SHA.'
-          }
-          $work = Join-Path $env:RUNNER_TEMP 'uf-private-evidence'
-          New-Item -Path $work -ItemType Directory | Out-Null
-          $pwsh = Join-Path $PSHOME 'pwsh.exe'
-          $script = Join-Path $source 'tools/build-windows.ps1'
-          $tests = Join-Path $source 'tools/test-windows-cold-import.ps1'
-          $testArgs = @('-NoProfile', '-NonInteractive', '-File', ('"' + $tests + '"'), '-Builder', ('"' + $script + '"'))
-          try {
-            $test = Start-Process -FilePath $pwsh -ArgumentList $testArgs -WorkingDirectory $source -RedirectStandardOutput (Join-Path $work 'unit-stdout.txt') -RedirectStandardError (Join-Path $work 'unit-stderr.txt') -Wait -PassThru
-            if ($test.ExitCode -ne 0) { throw 'synthetic checks failed' }
-          } catch { throw 'UF_WINDOWS_COLD_UNIT result=failed' }
-          Write-Output 'UF_WINDOWS_COLD_UNIT result=passed'
-          $buildArgs = @('-NoProfile', '-NonInteractive', '-File', ('"' + $script + '"'), '-Godot', ('"' + $env:UF_GODOT + '"'))
-          $failed = $true
-          try {
-            $process = Start-Process -FilePath $pwsh -ArgumentList $buildArgs -WorkingDirectory $source -RedirectStandardOutput (Join-Path $work 'stdout.txt') -RedirectStandardError (Join-Path $work 'stderr.txt') -Wait -PassThru
-            $failed = $process.ExitCode -ne 0
-          } catch {
-            # Never publish private exception, stderr, stdout, logs or paths.
-            $failed = $true
-          }
-          try {
-            if (Select-String -LiteralPath (Join-Path $work 'stdout.txt') -Pattern '^UF_WINDOWS_COLD_RETRY known_translation_only=true\s*$' -Quiet) {
-              Write-Output 'UF_WINDOWS_RESULT known_cold_translation_retry=true'
-            }
-          } catch { Write-Output 'UF_WINDOWS_RESULT retry_marker_unavailable' }
-          if ($failed) {
-            $failure = 'process_or_preflight'
-            $rules = [ordered]@{
-              'clean_checkout' = 'Build from a clean Git worktree'
-              'engine_version' = 'Expected Godot 4'
-              'import_retry' = 'Godot import retry (failed|logged errors)'
-              'import_bootstrap' = 'Godot import (failed|logged (?:unexpected )?errors)'
-              'export' = 'Godot export (failed|logged errors)'
-              'package_layout' = 'Missing or empty output|not a Windows|Invalid Windows PE'
-              'extracted_package' = 'Missing or changed file after extracting'
-              'startup' = 'Packaged game (did not|exited)'
-            }
-            $stderr = Join-Path $work 'stderr.txt'
-            if (Test-Path -LiteralPath $stderr -PathType Leaf) {
-              foreach ($rule in $rules.GetEnumerator()) {
-                if (Select-String -LiteralPath $stderr -Pattern $rule.Value -Quiet) {
-                  $failure = $rule.Key
-                  break
-                }
-              }
-            }
-            Write-Output "UF_WINDOWS_RESULT failure_stage=$failure"
-            if ($failure -in @('import_bootstrap','import_retry','export','startup')) {
-              # Only predeclared category counts; never print any log contents.
-              $category = [ordered]@{ extension=0; scripts=0; editor_update_parse=0; editor_update_http=0; godot_parse=0; script_parse=0; script_compile=0; script_runtime=0; script_load=0; stack_addon=0; stack_test=0; stack_game=0; addon_a=0; addon_b=0; addon_c=0; addon_d=0; addon_e=0; addon_f=0; addon_other=0; dm_export=0; dm_preview=0; dm_editor=0; dm_settings=0; dm_other=0; pc_panel=0; pc_updater=0; pc_viewfinder=0; pc_editor=0; bee_debug=0; cleanup_frame=0; ready_frame=0; null_disconnect=0; null_queue_free=0; null_set_visibility=0; invalid_call=0; invalid_access=0; null_value=0; assets=0; known_capture=0; resource_exit=0; template=0; resource_tools=0; other=0 }
-              $total = 0
-              try {
-                $outDir = Get-ChildItem -LiteralPath (Join-Path $source '.uf-tmp') -Directory -Filter 'windows-*' |
-                  Sort-Object LastWriteTime -Descending | Select-Object -First 1
-                if ($null -ne $outDir) {
-                  $logName = @{ import_bootstrap='import-bootstrap.log'; import_retry='import.log'; export='export.log'; startup='smoke.log' }[$failure]
-                  $log = Join-Path $outDir.FullName $logName
-                  $lines = @(Get-Content -LiteralPath $log -ErrorAction Stop)
-                  for ($i = 0; $i -lt $lines.Count; $i++) {
-                    $line = $lines[$i]
-                    if ($line -notmatch '^\s*(SCRIPT ERROR|ERROR|Parse Error):') { continue }
-                    $total++
-                    switch -Regex ($line) {
-                      'Capture not registered: ''beehave''\.' { $category.known_capture++; break }
-                      '[0-9]+ resources still in use at exit' { $category.resource_exit++; break }
-                      'GDExtension|dynamic library|DLL|entry point' { $category.extension++; break }
-                      '^\s*ERROR: Parse error: [0-9]+\s*$' { $category.editor_update_parse++; break }
-                      '^\s*ERROR: HTTP (?:Request|Result) error: [0-9]+\s*$' { $category.editor_update_http++; break }
-                      '^\s*Parse Error:|Error parsing' { $category.godot_parse++; break }
-                      'SCRIPT ERROR:|Parse Error|Failed to load script' {
-                        $category.scripts++
-                        if ($line -match 'Parse Error:') { $category.script_parse++ }
-                        elseif ($line -match 'Compile Error:') { $category.script_compile++ }
-                        elseif ($line -match 'Failed to load script') { $category.script_load++ }
-                        else {
-                          $category.script_runtime++
-                          if ($line -match 'Invalid call|Nonexistent function') { $category.invalid_call++ }
-                          if ($line -match 'Invalid access|Invalid assignment|Invalid get index') { $category.invalid_access++ }
-                          if ($line -match 'null instance|Nil|previously freed') {
-                            $category.null_value++
-                            if ($line -match "['""]disconnect['""]") { $category.null_disconnect++ }
-                            if ($line -match "['""]queue_free['""]") { $category.null_queue_free++ }
-                            if ($line -match "['""]set_visibility['""]") { $category.null_set_visibility++ }
-                          }
-                        }
-                        # Look only at the immediate private source frames. Never echo their contents.
-                        for ($k = $i; $k -le [Math]::Min($i + 7, $lines.Count - 1); $k++) {
-                          $frame = $lines[$k]
-                          if ($k -gt $i -and $frame -match '^\s*(SCRIPT ERROR|ERROR|Parse Error):') { break }
-                          if ($frame -match '\b_exit_tree\b') { $category.cleanup_frame++ }
-                          if ($frame -match '\b_ready\b') { $category.ready_frame++ }
-                          if ($frame -match '(?:res://)?addons[/\\]') {
-                            $category.stack_addon++
-                            switch -Regex ($frame) {
-                              'addons[/\\]plugin_updater[/\\]' { $category.addon_a++; break }
-                              'addons[/\\]beehave[/\\]' { 
-                                $category.addon_b++
-                                if ($frame -match '[/\\]debug[/\\]') { $category.bee_debug++ }
-                                break
-                              }
-                              'addons[/\\]dialogue_manager[/\\]' {
-                                $category.addon_c++
-                                switch -Regex ($frame) {
-                                  '[/\\]export_plugin\.gd' { $category.dm_export++; break }
-                                  '[/\\]preview_generator\.gd' { $category.dm_preview++; break }
-                                  '[/\\]plugin\.gd' { $category.dm_editor++; break }
-                                  '[/\\](?:settings|cache)\.gd' { $category.dm_settings++; break }
-                                  default { $category.dm_other++; break }
-                                }
-                                break
-                              }
-                              'addons[/\\]maaacks_' { $category.addon_d++; break }
-                              'addons[/\\]phantom_camera[/\\]' {
-                                $category.addon_e++
-                                switch -Regex ($frame) {
-                                  '[/\\]updater[/\\]' { $category.pc_updater++; break }
-                                  'viewfinder' { $category.pc_viewfinder++; break }
-                                  'scripts[/\\]panel[/\\]|[/\\]panel[/\\]' { $category.pc_panel++; break }
-                                  '[/\\]plugin\.gd' { $category.pc_editor++; break }
-                                }
-                                break
-                              }
-                              'addons[/\\]vortarisecs[/\\]' { $category.addon_f++; break }
-                              default { $category.addon_other++; break }
-                            }
-                          }
-                          elseif ($frame -match '(?:res://)?scripts[/\\]dev[/\\]') { $category.stack_test++ }
-                          elseif ($frame -match '(?:res://)?scripts[/\\]') { $category.stack_game++ }
-                        }
-                        break
-                      }
-                      'export template|missing template|template file' { $category.template++; break }
-                      'rcedit|resource tool|application icon|code sign|signtool' { $category.resource_tools++; break }
-                      'import|resource|file not found|unable to open' { $category.assets++; break }
-                      default { $category.other++; break }
-                    }
-                  }
-                }
-              } catch {
-                Write-Output 'UF_WINDOWS_DIAGNOSTIC log_unavailable'
-              }
-              Write-Output "UF_WINDOWS_DIAGNOSTIC stage=$failure total=$total extension=$($category.extension) scripts=$($category.scripts) editor_update_parse=$($category.editor_update_parse) editor_update_http=$($category.editor_update_http) godot_parse=$($category.godot_parse) script_parse=$($category.script_parse) script_compile=$($category.script_compile) script_load=$($category.script_load) script_runtime=$($category.script_runtime) stack_addon=$($category.stack_addon) stack_test=$($category.stack_test) stack_game=$($category.stack_game) addon_a=$($category.addon_a) addon_b=$($category.addon_b) addon_c=$($category.addon_c) addon_d=$($category.addon_d) addon_e=$($category.addon_e) addon_f=$($category.addon_f) addon_other=$($category.addon_other) dm_export=$($category.dm_export) dm_preview=$($category.dm_preview) dm_editor=$($category.dm_editor) dm_settings=$($category.dm_settings) dm_other=$($category.dm_other) pc_panel=$($category.pc_panel) pc_updater=$($category.pc_updater) pc_viewfinder=$($category.pc_viewfinder) pc_editor=$($category.pc_editor) bee_debug=$($category.bee_debug) cleanup_frame=$($category.cleanup_frame) ready_frame=$($category.ready_frame) null_disconnect=$($category.null_disconnect) null_queue_free=$($category.null_queue_free) null_set_visibility=$($category.null_set_visibility) invalid_call=$($category.invalid_call) invalid_access=$($category.invalid_access) null_value=$($category.null_value) assets=$($category.assets) known_capture=$($category.known_capture) resource_exit=$($category.resource_exit) template=$($category.template) resource_tools=$($category.resource_tools) other=$($category.other)"
-            }
-            throw 'UF_WINDOWS_RESULT export_and_verified_extracted_startup=failed'
-          }
-          Write-Output 'UF_WINDOWS_RESULT export_and_verified_extracted_startup=passed'
-      - name: Verify real plank hauling and cold reload privately
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
-          $work = Join-Path $env:RUNNER_TEMP 'uf-private-evidence'
-          $check = Join-Path $source 'tools/test-plank-restart.ps1'
           $project = Join-Path $source 'godot'
-          $capture = Join-Path $work 'plank-result-private.txt'
-          $pwsh = Join-Path $PSHOME 'pwsh.exe'
-          $params = @('-NoProfile', '-NonInteractive', '-File', ('"' + $check + '"'), '-Godot', ('"' + $env:UF_GODOT + '"'),
-            '-Project', ('"' + $project + '"'))
-          $expected = @('UF_PLANK_CI phase=prepare passed=9 total=9', 'UF_PLANK_CI phase=verify passed=7 total=7')
+          $work = Join-Path $env:RUNNER_TEMP 'uf-310-private'
+          $engine = $env:UF_GODOT
           try {
-            $process = Start-Process -FilePath $pwsh -ArgumentList $params -WorkingDirectory $source -Wait -PassThru `
-              -RedirectStandardOutput $capture -RedirectStandardError (Join-Path $work 'plank-error-private.txt')
-            $lines = @(Get-Content -LiteralPath $capture)
-            if ($process.ExitCode -ne 0 -or ($lines -join '|') -cne ($expected -join '|')) { throw 'test failed' }
-          } catch { throw 'UF_PLANK_CI result=failed' }
-          foreach ($signal in $expected) { Write-Output $signal }
-      - name: Verify named drill target and fog limits privately
+            $sha = & git -C $source rev-parse HEAD 2>$null
+            if ($LASTEXITCODE -ne 0 -or $sha -cne $env:EXPECTED_SHA) { throw 'unexpected source' }
+            if (Test-Path -LiteralPath (Join-Path $project '.godot')) { throw 'unexpected import cache' }
+            New-Item -ItemType Directory -Path $work | Out-Null
+            $tokens = $null
+            $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $source 'tools/build-windows.ps1'), [ref]$tokens, [ref]$errors)
+            $helpers = @($ast.FindAll({
+              param($node)
+              $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Invoke-UfColdImport'
+            }, $false))
+            if ($errors.Count -ne 0 -or $helpers.Count -ne 1) { throw 'cold import helper unavailable' }
+            . ([scriptblock]::Create($helpers[0].Extent.Text))
+            $bootstrap = Join-Path $work 'bootstrap.log'
+            $final = Join-Path $work 'import.log'
+            Invoke-UfColdImport -BootstrapLog $bootstrap -FinalLog $final -ImportOnce {
+              param([string]$log)
+              & $engine --headless --path $project --editor --import --log-file $log *> (Join-Path $work 'private-console.log')
+              return $LASTEXITCODE
+            } *> (Join-Path $work 'private-import-status.log')
+          } catch { throw 'UF_STORAGE_COLD_IMPORT_CI result=failed' }
+          Write-Output 'UF_STORAGE_COLD_IMPORT_CI result=passed'
+      - name: Verify existing full Storage regression privately
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $work = Join-Path $env:RUNNER_TEMP ('uf-underground-inspection-private-' + [Guid]::NewGuid().ToString('N'))
+          $work = Join-Path $env:RUNNER_TEMP 'uf-310-private'
           $process = $null
           try {
             $profile = Join-Path $work 'roaming'
@@ -262,59 +101,17 @@ jobs:
             $start.Environment['APPDATA'] = $profile
             $start.Environment['LOCALAPPDATA'] = $local
             $project = Join-Path $env:GITHUB_WORKSPACE 'source/godot'
-            foreach ($arg in @('--headless', '--path', $project, '--script', 'res://scripts/world/test_underground_ledger.gd')) {
+            foreach ($arg in @('--headless', '--fixed-fps', '60', '--path', $project, 'res://scenes/dev/storage_test.tscn', '--', '--uf-storage-mode=full')) {
               $start.ArgumentList.Add($arg)
             }
             $process = [System.Diagnostics.Process]::Start($start)
             $stdout = $process.StandardOutput.ReadToEndAsync()
             $stderr = $process.StandardError.ReadToEndAsync()
-            if (-not $process.WaitForExit(120000)) {
+            if (-not $process.WaitForExit(240000)) {
               try { $process.Kill($true) } catch {}
               throw 'timed out'
             }
-            $expected = '[UNDERGROUND_RESULT] checks=35 failures=0'
-            $markers = @($stdout.GetAwaiter().GetResult() -split '\r?\n' |
-              Where-Object { $_.StartsWith('[UNDERGROUND_RESULT]') })
-            $errors = $stderr.GetAwaiter().GetResult()
-            if ($process.ExitCode -ne 0 -or $markers.Count -ne 1 -or $markers[0] -cne $expected -or
-                $errors -match '(?m)^\s*(SCRIPT ERROR|Parse Error):') {
-              throw 'test failed'
-            }
-          } catch {
-            throw 'UF_DRILL_TARGET_CI result=failed'
-          } finally {
-            if ($null -ne $process) { $process.Dispose() }
-          }
-          Write-Output 'UF_DRILL_TARGET_CI result=passed checks=35'
-      - name: Verify named retrieval and stale menu privately
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $work = Join-Path $env:RUNNER_TEMP ('uf-retrieval-menu-private-' + [Guid]::NewGuid().ToString('N'))
-          $process = $null
-          try {
-            $profile = Join-Path $work 'roaming'
-            $local = Join-Path $work 'local'
-            New-Item -ItemType Directory -Path $profile, $local | Out-Null
-            $start = [System.Diagnostics.ProcessStartInfo]::new()
-            $start.FileName = $env:UF_GODOT
-            $start.UseShellExecute = $false
-            $start.RedirectStandardOutput = $true
-            $start.RedirectStandardError = $true
-            $start.Environment['APPDATA'] = $profile
-            $start.Environment['LOCALAPPDATA'] = $local
-            $project = Join-Path $env:GITHUB_WORKSPACE 'source/godot'
-            foreach ($arg in @('--headless', '--fixed-fps', '60', '--path', $project, 'res://scenes/dev/storage_test.tscn', '--', '--uf-storage-mode=retrieve-menu')) {
-              $start.ArgumentList.Add($arg)
-            }
-            $process = [System.Diagnostics.Process]::Start($start)
-            $stdout = $process.StandardOutput.ReadToEndAsync()
-            $stderr = $process.StandardError.ReadToEndAsync()
-            if (-not $process.WaitForExit(120000)) {
-              try { $process.Kill($true) } catch {}
-              throw 'timed out'
-            }
-            $expected = '[UF_SUITE_RESULT] suite=direct total=7 passed=7 failed=0 ok=true'
+            $expected = '[UF_SUITE_RESULT] suite=direct total=120 passed=120 failed=0 ok=true'
             $markers = @($stdout.GetAwaiter().GetResult() -split '\r?\n' |
               Where-Object { $_.StartsWith('[UF_SUITE_RESULT]') })
             $errors = $stderr.GetAwaiter().GetResult()
@@ -323,8 +120,8 @@ jobs:
               throw 'test failed'
             }
           } catch {
-            throw 'UF_STORAGE_RETRIEVE_MENU_CI result=failed'
+            throw 'UF_STORAGE_FULL_CI result=failed'
           } finally {
             if ($null -ne $process) { $process.Dispose() }
           }
-          Write-Output 'UF_STORAGE_RETRIEVE_MENU_CI result=passed checks=7'
+          Write-Output 'UF_STORAGE_FULL_CI result=passed checks=120'
