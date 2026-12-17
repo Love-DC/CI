@@ -19,7 +19,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: 94e11dbe45f28b4578985c0b0f3fff25849b52f7
+          ref: 7ed0736a8b4128120151f1316ce0970148b5743f
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
@@ -39,7 +39,7 @@ jobs:
       - name: Import the approved Windows project privately
         shell: pwsh
         env:
-          EXPECTED_SHA: 94e11dbe45f28b4578985c0b0f3fff25849b52f7
+          EXPECTED_SHA: 7ed0736a8b4128120151f1316ce0970148b5743f
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
@@ -52,7 +52,7 @@ jobs:
             $scriptBlob = & git -C $source hash-object --path=godot/scripts/dev/test_fresh_first_meal.gd 'godot/scripts/dev/test_fresh_first_meal.gd' 2>$null
             if ($LASTEXITCODE -ne 0 -or $scriptBlob -cne '459ff9634acb16801e1029a098bbadad68353711') { throw 'unexpected test script' }
             $coldBlob = & git -C $source hash-object --path=godot/scripts/dev/test_first_meal_cold_restore.gd 'godot/scripts/dev/test_first_meal_cold_restore.gd' 2>$null
-            if ($LASTEXITCODE -ne 0 -or $coldBlob -cne '5167c00aeb5870fead4956cbc1933de32e3fc8b8') { throw 'unexpected cold script' }
+            if ($LASTEXITCODE -ne 0 -or $coldBlob -cne 'e3a9954193f5bd7472a7f643d56fb7ebd963c1a1') { throw 'unexpected cold script' }
             if (Test-Path -LiteralPath (Join-Path $project '.godot')) { throw 'unexpected import cache' }
             New-Item -ItemType Directory -Path $work | Out-Null
             $tokens = $null
