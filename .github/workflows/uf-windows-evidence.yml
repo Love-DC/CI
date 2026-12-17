@@ -112,7 +112,9 @@ jobs:
               throw 'test failed'
             }
             $strict = [regex]::Match($markers[0], '^UF_FIRST_MEAL_RESULT passed=([1-9][0-9]?) total=([1-9][0-9]?) failed=0$')
-            if (-not $strict.Success -or $strict.Groups[1].Value -cne $strict.Groups[2].Value) {
+            # 28 required; optional scout visits add 6; returning to the visible stove adds 2.
+            if (-not $strict.Success -or $strict.Groups[1].Value -cne $strict.Groups[2].Value -or
+                $strict.Groups[1].Value -cnotin @('28', '30', '34', '36')) {
               throw 'bad fixed result'
             }
             $count = [int]$strict.Groups[1].Value
