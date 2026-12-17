@@ -1,7 +1,7 @@
 name: UF Windows verification (evidence only)
 on:
   push:
-    branches: [main, ci/uf-windows-evidence]
+    branches: [ci/uf-305-windows-evidence]
     paths:
       - 'requests/uf-windows-evidence.json'
       - '.github/workflows/uf-windows-evidence.yml'
@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -ne 1 -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '74ae7c2a960fe4cbc24e4d52bb4c60822c72bc84') {
+          if ($request.source_sha -cne '49f0fde19e2e49efc38afa64b041c44c618f5831') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -244,3 +244,59 @@ jobs:
             if ($process.ExitCode -ne 0 -or ($lines -join '|') -cne ($expected -join '|')) { throw 'test failed' }
           } catch { throw 'UF_PLANK_CI result=failed' }
           foreach ($signal in $expected) { Write-Output $signal }
+      - name: Verify sealed-room bed choice and existing rest budget privately
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $project = Join-Path $env:GITHUB_WORKSPACE 'source/godot'
+          $checks = @(
+            @{ Mode = 'sealed_room_beds'; Prefix = 'uf-bed-sealed-'; Marker = '[SEALED_ROOM_BEDS_RESULT] total=30 failed=0 ok=true'; NeedBudgetGuard = $false; Signal = 'UF_SEALED_ROOM_BEDS passed=30 total=30' },
+            @{ Mode = 'shelter_choice'; Prefix = 'uf-bed-shelter-'; Marker = '[SHELTER_CHOICE_RESULT] total=90 failed=0 ok=true'; NeedBudgetGuard = $true; Signal = 'UF_SHELTER_CHOICE passed=90 total=90 distinct_room_budget=passed' }
+          )
+          foreach ($check in $checks) {
+            $work = Join-Path $env:RUNNER_TEMP ('uf-bed-private-' + [Guid]::NewGuid().ToString('N'))
+            $profile = (Join-Path $work ($check.Prefix + [Guid]::NewGuid().ToString('N'))).Replace('\', '/')
+            $local = Join-Path $work 'local'
+            $process = $null
+            $status = 'startup'
+            try {
+              New-Item -ItemType Directory -Path $profile, $local | Out-Null
+              $start = [System.Diagnostics.ProcessStartInfo]::new()
+              $start.FileName = $env:UF_GODOT
+              $start.UseShellExecute = $false
+              $start.RedirectStandardOutput = $true
+              $start.RedirectStandardError = $true
+              $start.Environment['APPDATA'] = $profile
+              $start.Environment['LOCALAPPDATA'] = $local
+              # The legacy standalone shelter fixture still reads XDG_DATA_HOME.
+              # Set it to the same isolated Windows profile; no change to the game.
+              $start.Environment['XDG_DATA_HOME'] = $profile
+              foreach ($arg in @('--headless', '--path', $project,
+                  'res://scenes/dev/rest_loop_test.tscn', '--', ('--uf-rest-mode=' + $check.Mode))) {
+                $start.ArgumentList.Add($arg)
+              }
+              $process = [System.Diagnostics.Process]::Start($start)
+              $stdout = $process.StandardOutput.ReadToEndAsync()
+              $stderr = $process.StandardError.ReadToEndAsync()
+              if (-not $process.WaitForExit(155000)) {
+                $status = 'timeout'
+                $process.Kill($true)
+                $process.WaitForExit()
+                throw 'timed out'
+              }
+              $lines = @($stdout.GetAwaiter().GetResult() -split '\r?\n')
+              $markers = @($lines | Where-Object { $_ -match '^\[(SEALED_ROOM_BEDS|SHELTER_CHOICE)_RESULT\]' })
+              $guard = @($lines | Where-Object { $_ -match '^\[PASS\] no_fifth_bed_probe(?:\s|$)' })
+              $errors = $stderr.GetAwaiter().GetResult()
+              $status = 'assertion_or_profile'
+              if ($process.ExitCode -ne 0 -or $markers.Count -ne 1 -or $markers[0] -cne $check.Marker -or
+                  ($check.NeedBudgetGuard -and $guard.Count -ne 1) -or $errors -match '(?m)^\s*(SCRIPT ERROR|Parse Error):') {
+                throw 'test failed'
+              }
+            } catch {
+              throw "UF_BED_ROUTING result=failed suite=$($check.Mode) stage=$status"
+            } finally {
+              if ($null -ne $process) { $process.Dispose() }
+            }
+            Write-Output $check.Signal
+          }
