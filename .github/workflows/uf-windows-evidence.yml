@@ -1,7 +1,7 @@
-name: UF Storage Windows verification (evidence only)
+name: UF Power Switch Windows verification (evidence only)
 on:
   push:
-    branches: [ci/uf-310-windows-evidence]
+    branches: [ci/uf-318-windows-evidence]
     paths:
       - 'requests/uf-windows-evidence.json'
       - '.github/workflows/uf-windows-evidence.yml'
@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -ne 1 -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '39d00afef69129364bfc28e173977b7cbdf8792b') {
+          if ($request.source_sha -cne 'd0dd9b86bb384cb43a42d43a52e1a6c95e05acb8') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -58,7 +58,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
           $project = Join-Path $source 'godot'
-          $work = Join-Path $env:RUNNER_TEMP 'uf-310-private'
+          $work = Join-Path $env:RUNNER_TEMP 'uf-318-private'
           $engine = $env:UF_GODOT
           try {
             $sha = & git -C $source rev-parse HEAD 2>$null
@@ -81,47 +81,48 @@ jobs:
               & $engine --headless --path $project --editor --import --log-file $log *> (Join-Path $work 'private-console.log')
               return $LASTEXITCODE
             } *> (Join-Path $work 'private-import-status.log')
-          } catch { throw 'UF_STORAGE_COLD_IMPORT_CI result=failed' }
-          Write-Output 'UF_STORAGE_COLD_IMPORT_CI result=passed'
-      - name: Verify existing full Storage regression privately
+          } catch { throw 'UF_POWER_SWITCH_COLD_IMPORT_CI result=failed' }
+          Write-Output 'UF_POWER_SWITCH_COLD_IMPORT_CI result=passed'
+      - name: Verify manual power switch and cold load privately
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $work = Join-Path $env:RUNNER_TEMP 'uf-310-private'
-          $process = $null
-          try {
-            $profile = Join-Path $work 'roaming'
-            $local = Join-Path $work 'local'
-            New-Item -ItemType Directory -Path $profile, $local | Out-Null
-            $start = [System.Diagnostics.ProcessStartInfo]::new()
-            $start.FileName = $env:UF_GODOT
-            $start.UseShellExecute = $false
-            $start.RedirectStandardOutput = $true
-            $start.RedirectStandardError = $true
-            $start.Environment['APPDATA'] = $profile
-            $start.Environment['LOCALAPPDATA'] = $local
-            $project = Join-Path $env:GITHUB_WORKSPACE 'source/godot'
-            foreach ($arg in @('--headless', '--fixed-fps', '60', '--path', $project, 'res://scenes/dev/storage_test.tscn', '--', '--uf-storage-mode=full')) {
-              $start.ArgumentList.Add($arg)
-            }
-            $process = [System.Diagnostics.Process]::Start($start)
-            $stdout = $process.StandardOutput.ReadToEndAsync()
-            $stderr = $process.StandardError.ReadToEndAsync()
-            if (-not $process.WaitForExit(240000)) {
-              try { $process.Kill($true) } catch {}
-              throw 'timed out'
-            }
-            $expected = '[UF_SUITE_RESULT] suite=direct total=120 passed=120 failed=0 ok=true'
-            $markers = @($stdout.GetAwaiter().GetResult() -split '\r?\n' |
-              Where-Object { $_.StartsWith('[UF_SUITE_RESULT]') })
-            $errors = $stderr.GetAwaiter().GetResult()
-            if ($process.ExitCode -ne 0 -or $markers.Count -ne 1 -or $markers[0] -cne $expected -or
-                $errors -match '(?m)^\s*(SCRIPT ERROR|Parse Error):') {
-              throw 'test failed'
-            }
-          } catch {
-            throw 'UF_STORAGE_FULL_CI result=failed'
-          } finally {
-            if ($null -ne $process) { $process.Dispose() }
+          $profile = Join-Path $env:RUNNER_TEMP ('uf-power-switch-' + [Guid]::NewGuid().ToString('N'))
+          $local = Join-Path $profile 'local'
+          New-Item -ItemType Directory -Path $profile, $local | Out-Null
+          $project = Join-Path $env:GITHUB_WORKSPACE 'source/godot'
+          foreach ($phase in @('write', 'verify')) {
+            $process = $null
+            try {
+              $start = [System.Diagnostics.ProcessStartInfo]::new()
+              $start.FileName = $env:UF_GODOT
+              $start.UseShellExecute = $false
+              $start.RedirectStandardOutput = $true
+              $start.RedirectStandardError = $true
+              $start.Environment['APPDATA'] = $profile
+              $start.Environment['LOCALAPPDATA'] = $local
+              foreach ($arg in @('--headless', '--fixed-fps', '60', '--path', $project, '--script', 'res://scripts/dev/test_industrial_power_switch.gd')) {
+                $start.ArgumentList.Add($arg)
+              }
+              if ($phase -ceq 'verify') {
+                $start.ArgumentList.Add('--')
+                $start.ArgumentList.Add('--verify')
+              }
+              $process = [System.Diagnostics.Process]::Start($start)
+              $stdout = $process.StandardOutput.ReadToEndAsync()
+              $stderr = $process.StandardError.ReadToEndAsync()
+              if (-not $process.WaitForExit(180000)) {
+                try { $process.Kill($true) } catch {}
+                throw 'timed out'
+              }
+              $out = $stdout.GetAwaiter().GetResult()
+              $errors = $stderr.GetAwaiter().GetResult()
+              $count = if ($phase -ceq 'write') { 20 } else { 2 }
+              $expected = "UF_POWER_SWITCH_RESULT checks=$count failures=0"
+              $markers = @($out -split '\r?\n' | Where-Object { $_.StartsWith('UF_POWER_SWITCH_RESULT') })
+              if ($process.ExitCode -ne 0 -or $markers.Count -ne 1 -or $markers[0] -cne $expected -or
+                  ($errors + $out) -match '(?m)^\s*(SCRIPT ERROR|Parse Error):') { throw 'test failed' }
+              Write-Output "UF_POWER_SWITCH_CI phase=$phase result=passed checks=$count"
+            } catch { throw "UF_POWER_SWITCH_CI phase=$phase result=failed" }
+            finally { if ($null -ne $process) { $process.Dispose() } }
           }
-          Write-Output 'UF_STORAGE_FULL_CI result=passed checks=120'
