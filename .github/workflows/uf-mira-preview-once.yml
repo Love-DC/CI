@@ -87,10 +87,13 @@ jobs:
             $digest = $match.Groups[1].Value
 
             $phase = 'unit_tests'
-            $python = (Get-Command python -CommandType Application).Source
+            $python = Get-Command python.exe -CommandType Application | Select-Object -First 1 -ExpandProperty Source
+            if (-not $python) { throw 'no Python application' }
+            $phase = 'unit_process'
             $testArguments = @('-m', 'unittest', 'discover', '-s', 'tools', '-p', 'test_mira_windows_preview.py')
             $unit = Start-Process -FilePath $python -ArgumentList $testArguments -WorkingDirectory $source -RedirectStandardOutput (Join-Path $work 'unit-out.txt') -RedirectStandardError (Join-Path $work 'unit-err.txt') -Wait -PassThru
-            if ($unit.ExitCode -ne 0) { throw 'unit tests failed' }
+            $phase = 'unit_tests'
+            if ($unit.ExitCode -ne 0 -or -not (Select-String -LiteralPath (Join-Path $work 'unit-err.txt') -Pattern '^Ran 9 tests in' -Quiet)) { throw 'unit tests failed' }
             Write-Output 'UF_MIRA_WINDOWS_UNIT result=passed'
 
             $phase = 'mira_stage'
