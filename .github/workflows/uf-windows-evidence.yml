@@ -1,7 +1,7 @@
-name: UF Storage Windows verification (evidence only)
+name: UF HUD Windows verification (evidence only)
 on:
   push:
-    branches: [ci/uf-310-windows-evidence]
+    branches: [ci/uf-312-windows-evidence]
     paths:
       - 'requests/uf-windows-evidence.json'
       - '.github/workflows/uf-windows-evidence.yml'
@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -ne 1 -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '39d00afef69129364bfc28e173977b7cbdf8792b') {
+          if ($request.source_sha -cne 'c6424e6b67d8beecf871a50312724c838d6ea914') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -58,7 +58,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
           $project = Join-Path $source 'godot'
-          $work = Join-Path $env:RUNNER_TEMP 'uf-310-private'
+          $work = Join-Path $env:RUNNER_TEMP 'uf-312-private'
           $engine = $env:UF_GODOT
           try {
             $sha = & git -C $source rev-parse HEAD 2>$null
@@ -81,13 +81,13 @@ jobs:
               & $engine --headless --path $project --editor --import --log-file $log *> (Join-Path $work 'private-console.log')
               return $LASTEXITCODE
             } *> (Join-Path $work 'private-import-status.log')
-          } catch { throw 'UF_STORAGE_COLD_IMPORT_CI result=failed' }
-          Write-Output 'UF_STORAGE_COLD_IMPORT_CI result=passed'
-      - name: Verify existing full Storage regression privately
+          } catch { throw 'UF_HUD_COLD_IMPORT_CI result=failed' }
+          Write-Output 'UF_HUD_COLD_IMPORT_CI result=passed'
+      - name: Verify existing full HUD regression privately
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $work = Join-Path $env:RUNNER_TEMP 'uf-310-private'
+          $work = Join-Path $env:RUNNER_TEMP 'uf-312-private'
           $process = $null
           try {
             $profile = Join-Path $work 'roaming'
@@ -101,7 +101,7 @@ jobs:
             $start.Environment['APPDATA'] = $profile
             $start.Environment['LOCALAPPDATA'] = $local
             $project = Join-Path $env:GITHUB_WORKSPACE 'source/godot'
-            foreach ($arg in @('--headless', '--fixed-fps', '60', '--path', $project, 'res://scenes/dev/storage_test.tscn', '--', '--uf-storage-mode=full')) {
+            foreach ($arg in @('--headless', '--fixed-fps', '60', '--path', $project, 'res://scenes/dev/player_hud_test.tscn')) {
               $start.ArgumentList.Add($arg)
             }
             $process = [System.Diagnostics.Process]::Start($start)
@@ -111,17 +111,17 @@ jobs:
               try { $process.Kill($true) } catch {}
               throw 'timed out'
             }
-            $expected = '[UF_SUITE_RESULT] suite=direct total=120 passed=120 failed=0 ok=true'
+            $expected = '[MVP03_HUD_RESULT] ok=true passed=123/123 mode=full'
             $markers = @($stdout.GetAwaiter().GetResult() -split '\r?\n' |
-              Where-Object { $_.StartsWith('[UF_SUITE_RESULT]') })
+              Where-Object { $_.StartsWith('[MVP03_HUD_RESULT]') })
             $errors = $stderr.GetAwaiter().GetResult()
             if ($process.ExitCode -ne 0 -or $markers.Count -ne 1 -or $markers[0] -cne $expected -or
                 $errors -match '(?m)^\s*(SCRIPT ERROR|Parse Error):') {
               throw 'test failed'
             }
           } catch {
-            throw 'UF_STORAGE_FULL_CI result=failed'
+            throw 'UF_HUD_FULL_CI result=failed'
           } finally {
             if ($null -ne $process) { $process.Dispose() }
           }
-          Write-Output 'UF_STORAGE_FULL_CI result=passed checks=120'
+          Write-Output 'UF_HUD_FULL_CI result=passed checks=123'
