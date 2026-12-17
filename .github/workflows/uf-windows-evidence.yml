@@ -1,7 +1,7 @@
 name: UF Windows verification (evidence only)
 on:
   push:
-    branches: [ci/uf-295-windows-evidence]
+    branches: [ci/uf-296-windows-evidence]
     paths:
       - 'requests/uf-windows-evidence.json'
       - '.github/workflows/uf-windows-evidence.yml'
@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -ne 1 -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne 'c28ab6eba6a0ef857195f8e9cee57c693b8f546f') {
+          if ($request.source_sha -cne 'e802467a8a32b2f2db418601d11633f5404e60a6') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -286,3 +286,56 @@ jobs:
             if ($null -ne $process) { $process.Dispose() }
           }
           Write-Output 'UF_WORKSHOP_MENU_FOG passed=22 total=22'
+      - name: Verify copper inspector HUD privately
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP ('uf-copper-private-' + [Guid]::NewGuid().ToString('N'))
+          $profile = Join-Path $work 'roaming'
+          $local = Join-Path $work 'local'
+          $process = $null
+          try {
+            New-Item -ItemType Directory -Path $profile, $local | Out-Null
+            $start = [System.Diagnostics.ProcessStartInfo]::new()
+            $start.FileName = $env:UF_GODOT
+            $start.UseShellExecute = $false
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            $start.Environment['APPDATA'] = $profile
+            $start.Environment['LOCALAPPDATA'] = $local
+            $project = Join-Path $env:GITHUB_WORKSPACE 'source/godot'
+            foreach ($arg in @('--headless', '--path', $project, 'res://scenes/dev/player_hud_test.tscn', '--', '--uf-hud-mode=full')) {
+              $start.ArgumentList.Add($arg)
+            }
+            $process = [System.Diagnostics.Process]::Start($start)
+            $stdout = $process.StandardOutput.ReadToEndAsync()
+            $stderr = $process.StandardError.ReadToEndAsync()
+            if (-not $process.WaitForExit(180000)) {
+              try { $process.Kill($true) } catch {}
+              throw 'timed out'
+            }
+            $lines = @($stdout.GetAwaiter().GetResult() -split '\r?\n')
+            $errors = $stderr.GetAwaiter().GetResult()
+            $summary = @($lines | Where-Object { $_.StartsWith('[MVP03_HUD_RESULT]') })
+            if ($process.ExitCode -ne 0 -or $summary.Count -ne 1 -or
+                $summary[0] -cnotmatch '^\[MVP03_HUD_RESULT\] ok=true passed=([1-9][0-9]{0,3})/\1 mode=full\s*$' -or
+                $errors -match '(?m)^\s*(SCRIPT ERROR|Parse Error):') {
+              throw 'test failed'
+            }
+            $markers = @(
+              'copper_inspection_explains_no_use_in_base_world',
+              'copper_inspection_neither_leaks_fog_nor_changes_iron',
+              'copper_output_does_not_count_as_a_use',
+              'copper_consumer_in_active_mod_suppresses_no_use_note',
+              'copper_note_refreshes_after_world_change_and_localizes'
+            )
+            foreach ($marker in $markers) {
+              $matches = @($lines | Where-Object { $_ -cmatch ('^\[PASS\] ' + [regex]::Escape($marker) + '(?:\s|$)') })
+              if ($matches.Count -ne 1) { throw 'expected HUD check missing' }
+            }
+          } catch {
+            throw 'UF_COPPER_HUD_CI result=failed'
+          } finally {
+            if ($null -ne $process) { $process.Dispose() }
+          }
+          Write-Output 'UF_COPPER_HUD_CI result=passed checks=5'
