@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -ne 1 -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne 'd25f1f0750363b3a94f451e848df24e6ab5dd7f9') {
+          if ($request.source_sha -cne '2903d661265ceb1987b9e076323a9b3388d34b6f') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -224,3 +224,23 @@ jobs:
             throw 'UF_WINDOWS_RESULT export_and_verified_extracted_startup=failed'
           }
           Write-Output 'UF_WINDOWS_RESULT export_and_verified_extracted_startup=passed'
+      - name: Verify real plank hauling and cold reload privately
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          $work = Join-Path $env:RUNNER_TEMP 'uf-private-evidence'
+          $check = Join-Path $source 'tools/test-plank-restart.ps1'
+          $project = Join-Path $source 'godot'
+          $capture = Join-Path $work 'plank-result-private.txt'
+          $pwsh = Join-Path $PSHOME 'pwsh.exe'
+          $params = @('-NoProfile', '-NonInteractive', '-File', ('"' + $check + '"'), '-Godot', ('"' + $env:UF_GODOT + '"'),
+            '-Project', ('"' + $project + '"'))
+          $expected = @('UF_PLANK_CI phase=prepare passed=9 total=9', 'UF_PLANK_CI phase=verify passed=7 total=7')
+          try {
+            $process = Start-Process -FilePath $pwsh -ArgumentList $params -WorkingDirectory $source -Wait -PassThru `
+              -RedirectStandardOutput $capture -RedirectStandardError (Join-Path $work 'plank-error-private.txt')
+            $lines = @(Get-Content -LiteralPath $capture)
+            if ($process.ExitCode -ne 0 -or ($lines -join '|') -cne ($expected -join '|')) { throw 'test failed' }
+          } catch { throw 'UF_PLANK_CI result=failed' }
+          foreach ($signal in $expected) { Write-Output $signal }
