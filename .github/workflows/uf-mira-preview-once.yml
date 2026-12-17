@@ -11,15 +11,25 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 45
     env:
-      EXPECTED_SHA: '5ccf600e1a82b2dc438953a7314113d3c467368f'
+      EXPECTED_SHA: '0174e2579516177d70569b6dcced4b0b88c717d3'
+      TOOL_SHA: '5ccf600e1a82b2dc438953a7314113d3c467368f'
     steps:
-      - name: Checkout fixed private candidate read-only
+      - name: Checkout fixed native package source read-only
+        uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: 0174e2579516177d70569b6dcced4b0b88c717d3
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Checkout fixed inventory candidate read-only
         uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
           ref: 5ccf600e1a82b2dc438953a7314113d3c467368f
           token: ${{ secrets.UF_SOURCE_TOKEN }}
-          path: source
+          path: candidate
           fetch-depth: 1
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -61,10 +71,13 @@ jobs:
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
           $work = Join-Path $env:RUNNER_TEMP 'uf-mira-private-evidence'
           $output = Join-Path $source '.uf-tmp'
+          $candidate = Join-Path $env:GITHUB_WORKSPACE 'candidate'
           $phase = 'checkout'
           try {
             $sha = (& git -C $source rev-parse HEAD 2>$null)
             if ($LASTEXITCODE -ne 0 -or $sha -cne $env:EXPECTED_SHA) { throw 'mismatch' }
+            $actualTool = (& git -C $candidate rev-parse HEAD 2>$null)
+            if ($LASTEXITCODE -ne 0 -or $actualTool -cne $env:TOOL_SHA) { throw 'tool mismatch' }
             New-Item -Path $work -ItemType Directory | Out-Null
 
             $phase = 'build'
@@ -73,7 +86,17 @@ jobs:
             $buildArguments = @('-NoProfile', '-NonInteractive', '-File', ('"' + $builder + '"'),
                                 '-Godot', ('"' + $env:UF_GODOT + '"'))
             $build = Start-Process -FilePath $pwsh -ArgumentList $buildArguments -WorkingDirectory $source -RedirectStandardOutput (Join-Path $work 'build-out.txt') -RedirectStandardError (Join-Path $work 'build-err.txt') -Wait -PassThru
-            if ($build.ExitCode -ne 0) { throw 'build failed' }
+            if ($build.ExitCode -ne 0) {
+              $buildError = Get-Content -LiteralPath (Join-Path $work 'build-err.txt') -Raw
+              $phase = switch -regex ($buildError) {
+                '(?i)Godot import (?:retry )?(?:failed|logged)' { 'build_import'; break }
+                '(?i)Godot export (?:failed|logged)|Missing or empty output|Windows PE executable|Windows x64 PE executable|Invalid Windows PE header' { 'build_export'; break }
+                '(?i)Compress-Archive|Expand-Archive|Missing or changed file after extracting' { 'build_package'; break }
+                '(?i)Packaged game (?:did not|exited)' { 'build_smoke'; break }
+                default { 'build_other' }
+              }
+              throw 'build failed'
+            }
             Write-Output 'UF_MIRA_WINDOWS_BUILD result=passed'
 
             $phase = 'digest_record'
@@ -91,18 +114,18 @@ jobs:
             if (-not $python) { throw 'no Python application' }
             $phase = 'unit_process'
             $testArguments = @('-m', 'unittest', 'discover', '-s', 'tools', '-p', 'test_mira_windows_preview.py')
-            $unit = Start-Process -FilePath $python -ArgumentList $testArguments -WorkingDirectory $source -RedirectStandardOutput (Join-Path $work 'unit-out.txt') -RedirectStandardError (Join-Path $work 'unit-err.txt') -Wait -PassThru
+            $unit = Start-Process -FilePath $python -ArgumentList $testArguments -WorkingDirectory $candidate -RedirectStandardOutput (Join-Path $work 'unit-out.txt') -RedirectStandardError (Join-Path $work 'unit-err.txt') -Wait -PassThru
             $phase = 'unit_tests'
             if ($unit.ExitCode -ne 0 -or -not (Select-String -LiteralPath (Join-Path $work 'unit-err.txt') -Pattern '^Ran 12 tests in' -Quiet)) { throw 'unit tests failed' }
             Write-Output 'UF_MIRA_WINDOWS_UNIT result=passed'
 
             $phase = 'mira_stage'
             $stage = Join-Path $work 'candidate tree'
-            $toolPath = Join-Path $source 'tools/mira_windows_preview.py'
+            $toolPath = Join-Path $candidate 'tools/mira_windows_preview.py'
             $stageArguments = @(('"' + $toolPath + '"'), ('"' + $zip + '"'),
                                 '--stage', ('"' + $stage + '"'), '--revision', $env:EXPECTED_SHA,
                                 '--sha256', $digest, '--sequence', '1')
-            $probe = Start-Process -FilePath $python -ArgumentList $stageArguments -WorkingDirectory $source -RedirectStandardOutput (Join-Path $work 'stage-out.txt') -RedirectStandardError (Join-Path $work 'stage-err.txt') -Wait -PassThru
+            $probe = Start-Process -FilePath $python -ArgumentList $stageArguments -WorkingDirectory $candidate -RedirectStandardOutput (Join-Path $work 'stage-out.txt') -RedirectStandardError (Join-Path $work 'stage-err.txt') -Wait -PassThru
             if ($probe.ExitCode -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $stage 'catalog.json') -PathType Leaf)) {
               throw 'UF MIRA stage failed'
             }
@@ -112,7 +135,7 @@ jobs:
             $inventoryArguments = @(('"' + $toolPath + '"'), ('"' + $zip + '"'),
                                     '--inventory', '--revision', $env:EXPECTED_SHA,
                                     '--sha256', $digest, '--sequence', '1')
-            $scan = Start-Process -FilePath $python -ArgumentList $inventoryArguments -WorkingDirectory $source -RedirectStandardOutput $review -RedirectStandardError (Join-Path $work 'inventory-err.txt') -Wait -PassThru
+            $scan = Start-Process -FilePath $python -ArgumentList $inventoryArguments -WorkingDirectory $candidate -RedirectStandardOutput $review -RedirectStandardError (Join-Path $work 'inventory-err.txt') -Wait -PassThru
             if ($scan.ExitCode -ne 0) { throw 'UF inventory failed' }
             $receipt = Get-Content -LiteralPath $review -Raw | ConvertFrom-Json -AsHashtable
             if ($receipt.kind -cne 'uf-windows-inventory-only' -or $receipt.approved -isnot [bool] -or
@@ -129,7 +152,7 @@ jobs:
             foreach ($hash in $receipt.sidecars.Values) {
               if ($hash -isnot [string] -or $hash -cnotmatch '^[0-9a-f]{64}$') { throw 'invalid member digest' }
             }
-            Write-Output "UF_MIRA_WINDOWS_INVENTORY result=passed sidecars=$($receipt.sidecars.Count)"
+            Write-Output 'UF_MIRA_WINDOWS_INVENTORY result=passed'
           } catch {
             # Fixed labels only: never expose private exceptions/logs/paths.
             throw ('UF_MIRA_WINDOWS_PREFLIGHT result=failed phase=' + $phase)
