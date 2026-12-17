@@ -127,7 +127,7 @@ jobs:
             Write-Output "UF_WINDOWS_RESULT failure_stage=$failure"
             if ($failure -in @('import_bootstrap','import_retry','export','startup')) {
               # Only predeclared category counts; never print any log contents.
-              $category = [ordered]@{ extension=0; scripts=0; editor_update_parse=0; editor_update_http=0; godot_parse=0; script_parse=0; script_compile=0; script_runtime=0; script_load=0; stack_addon=0; stack_test=0; stack_game=0; assets=0; known_capture=0; resource_exit=0; template=0; resource_tools=0; other=0 }
+              $category = [ordered]@{ extension=0; scripts=0; editor_update_parse=0; editor_update_http=0; godot_parse=0; script_parse=0; script_compile=0; script_runtime=0; script_load=0; stack_addon=0; stack_test=0; stack_game=0; addon_a=0; addon_b=0; addon_c=0; addon_d=0; addon_e=0; addon_f=0; addon_other=0; invalid_call=0; invalid_access=0; null_value=0; assets=0; known_capture=0; resource_exit=0; template=0; resource_tools=0; other=0 }
               $total = 0
               try {
                 $outDir = Get-ChildItem -LiteralPath (Join-Path $source '.uf-tmp') -Directory -Filter 'windows-*' |
@@ -152,12 +152,28 @@ jobs:
                         if ($line -match 'Parse Error:') { $category.script_parse++ }
                         elseif ($line -match 'Compile Error:') { $category.script_compile++ }
                         elseif ($line -match 'Failed to load script') { $category.script_load++ }
-                        else { $category.script_runtime++ }
+                        else {
+                          $category.script_runtime++
+                          if ($line -match 'Invalid call|Nonexistent function') { $category.invalid_call++ }
+                          if ($line -match 'Invalid access|Invalid assignment|Invalid get index') { $category.invalid_access++ }
+                          if ($line -match 'null instance|Nil|previously freed') { $category.null_value++ }
+                        }
                         # Look only at the immediate private source frames. Never echo their contents.
                         for ($k = $i; $k -le [Math]::Min($i + 7, $lines.Count - 1); $k++) {
                           $frame = $lines[$k]
                           if ($k -gt $i -and $frame -match '^\s*(SCRIPT ERROR|ERROR|Parse Error):') { break }
-                          if ($frame -match '(?:res://)?addons[/\\]') { $category.stack_addon++ }
+                          if ($frame -match '(?:res://)?addons[/\\]') {
+                            $category.stack_addon++
+                            switch -Regex ($frame) {
+                              'addons[/\\]plugin_updater[/\\]' { $category.addon_a++; break }
+                              'addons[/\\]beehave[/\\]' { $category.addon_b++; break }
+                              'addons[/\\]dialogue_manager[/\\]' { $category.addon_c++; break }
+                              'addons[/\\]maaacks_' { $category.addon_d++; break }
+                              'addons[/\\]phantom_camera[/\\]' { $category.addon_e++; break }
+                              'addons[/\\]vortarisecs[/\\]' { $category.addon_f++; break }
+                              default { $category.addon_other++; break }
+                            }
+                          }
                           elseif ($frame -match '(?:res://)?scripts[/\\]dev[/\\]') { $category.stack_test++ }
                           elseif ($frame -match '(?:res://)?scripts[/\\]') { $category.stack_game++ }
                         }
@@ -173,7 +189,7 @@ jobs:
               } catch {
                 Write-Output 'UF_WINDOWS_DIAGNOSTIC log_unavailable'
               }
-              Write-Output "UF_WINDOWS_DIAGNOSTIC stage=$failure total=$total extension=$($category.extension) scripts=$($category.scripts) editor_update_parse=$($category.editor_update_parse) editor_update_http=$($category.editor_update_http) godot_parse=$($category.godot_parse) script_parse=$($category.script_parse) script_compile=$($category.script_compile) script_load=$($category.script_load) script_runtime=$($category.script_runtime) stack_addon=$($category.stack_addon) stack_test=$($category.stack_test) stack_game=$($category.stack_game) assets=$($category.assets) known_capture=$($category.known_capture) resource_exit=$($category.resource_exit) template=$($category.template) resource_tools=$($category.resource_tools) other=$($category.other)"
+              Write-Output "UF_WINDOWS_DIAGNOSTIC stage=$failure total=$total extension=$($category.extension) scripts=$($category.scripts) editor_update_parse=$($category.editor_update_parse) editor_update_http=$($category.editor_update_http) godot_parse=$($category.godot_parse) script_parse=$($category.script_parse) script_compile=$($category.script_compile) script_load=$($category.script_load) script_runtime=$($category.script_runtime) stack_addon=$($category.stack_addon) stack_test=$($category.stack_test) stack_game=$($category.stack_game) addon_a=$($category.addon_a) addon_b=$($category.addon_b) addon_c=$($category.addon_c) addon_d=$($category.addon_d) addon_e=$($category.addon_e) addon_f=$($category.addon_f) addon_other=$($category.addon_other) invalid_call=$($category.invalid_call) invalid_access=$($category.invalid_access) null_value=$($category.null_value) assets=$($category.assets) known_capture=$($category.known_capture) resource_exit=$($category.resource_exit) template=$($category.template) resource_tools=$($category.resource_tools) other=$($category.other)"
             }
             throw 'UF_WINDOWS_RESULT export_and_verified_extracted_startup=failed'
           }
