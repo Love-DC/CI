@@ -1,4 +1,4 @@
-name: UF native Windows camera preflight (evidence only)
+name: UF native Windows camera frame A/B (evidence only)
 on:
   push:
     branches: [ci/uf-camera-perf-abba-windows]
@@ -11,7 +11,7 @@ jobs:
   windows-evidence:
     if: github.repository == 'Love-DC/CI'
     runs-on: windows-2025
-    timeout-minutes: 10
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -ne 1 -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '523146bf75ec44d109ee0b4e4f22736612961d3f') {
+          if ($request.source_sha -cne '141c809789f34cc6e2b21f9ea6535c38e3e050b5') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -36,7 +36,7 @@ jobs:
           ref: ${{ steps.request.outputs.sha }}
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
-          fetch-depth: 1
+          fetch-depth: 2
           persist-credentials: false
       - name: Provision verified Windows editor
         shell: pwsh
@@ -50,14 +50,23 @@ jobs:
           $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64_console.exe'
           if (!(Test-Path -LiteralPath $engine -PathType Leaf)) { throw 'Verified editor executable missing.' }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
-      - name: Run one native Windows camera preflight
+      - name: Run the pinned native 900x600 Windows camera comparison
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
-          $project = Join-Path $source 'godot'
-          $work = Join-Path $env:RUNNER_TEMP ('uf-camera-preflight-' + [Guid]::NewGuid().ToString('N'))
+          $aProject = Join-Path $source 'godot'
+          $work = Join-Path $env:RUNNER_TEMP ('uf-camera-abba-' + [Guid]::NewGuid().ToString('N'))
+          $bProject = Join-Path $work 'project-current'
+          $before = '141c809789f34cc6e2b21f9ea6535c38e3e050b5'
+          $after = '523146bf75ec44d109ee0b4e4f22736612961d3f'
           $probe = 'godot/scripts/dev/perf_probe_fresh.gd'
+          $files = [ordered]@{
+            'godot/scripts/world/exploration_state.gd' = @('2da2ac215d8a067bff470a4e5f4f7ba6bfceaa6b','f001509c58920976bafa61a1366962b1615365d5')
+            'godot/scripts/world/ore_view.gd' = @('22f0a346ba3b3b31959172afd551b3aa6457dfcf','090ec71fed767af578d66eaa6a3d203e08db994e')
+            'godot/scripts/world/plant_view.gd' = @('ffe94110cca5a36ae98c0f052693e3e44a5d218d','293dde4d61da5af2588e37925cc8dc12351dbd49')
+            'godot/scripts/world/tree_view.gd' = @('cb564ecd3aac2e010e8fb83daa3855a5a824cd08','25ec86cc13199c164918f23a8b8422e0266107c5')
+          }
           function Start-PrivateProcess([string]$exe, [string[]]$arguments, [hashtable]$envMap,
                                         [string]$copyStdout = '') {
             $start = [System.Diagnostics.ProcessStartInfo]::new()
@@ -137,25 +146,51 @@ jobs:
           function Public-Decimal([double]$number) {
             return $number.ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture)
           }
-          
-          $check = [ordered]@{
-            source=$false; profile_contract=$false; import=$false; launched=$false; exit_ok=$false;
-            guard_refused=$false; no_script_error=$false; probe_script_error=$false; full_duration=$false;
-            config_json=$false; phases_json=$false; native_display=$false; window=$false; seed=$false;
-            speed=$false; adapter_present=$false; clock_fields=$false; phase_names=$false; numeric=$false; workload=$false
+          $observedDimensions = @{}
+          function Frame-Witness([string]$projectPath, [string]$pass) {
+            $res = Invoke-Engine $projectPath 'uf-ci-fresh-perf-' 'UF_CI_FRESH_PERF_PROFILE' @(
+              '--audio-driver','Dummy','--rendering-method','gl_compatibility','--resolution','900x600',
+              '--script','res://scripts/dev/perf_probe_fresh.gd','--','--uf-fresh-perf')
+            Assert-CleanResult $res
+            $lines = $res.out -split '\r?\n'
+            $cfg = @(Data-Line $lines 'UF_FRESH_PERF_CONFIG ')
+            $phases = @(Data-Line $lines 'UF_FRESH_PERF_PHASE ')
+            if ($cfg.Count -eq 1 -and [string]$cfg[0].resolution -cmatch '^\(([1-9][0-9]{0,3}), ([1-9][0-9]{0,3})\)$') {
+              $observedDimensions[$pass] = @([int]$Matches[1], [int]$Matches[2])
+            }
+            if ($cfg.Count -ne 1 -or $phases.Count -ne 3 -or $cfg[0].workload -cne 'fresh-colony-two-founders-v1' -or
+                $cfg[0].display -cne 'Windows' -or $cfg[0].resolution -cne '(900, 600)' -or
+                $cfg[0].seed -ne 20261130 -or $cfg[0].speed -ne 1 -or
+                !($cfg[0].gpu -is [string]) -or $cfg[0].gpu -eq '') { throw 'unexpected captured config' }
+            $cap = Read-Metric $cfg[0] 'max_fps' 10000 $true
+            $vsync = Read-Metric $cfg[0] 'vsync' 8 $true
+            $phaseMap = @{}
+            foreach ($key in @('idle_1x','drag_1x','six_chunk_boundaries_1x')) {
+              $runs = @($phases | Where-Object { $_.phase -ceq $key })
+              if ($runs.Count -ne 1) { throw 'missing exact phase' }
+              $values = @{}
+              foreach ($field in @('p95','p99','process_p95','sample_cost_p95')) {
+                $values[$field] = Read-Metric $runs[0] $field 60000 $false
+              }
+              foreach ($field in @('frames','wall_over_50','wall_over_100','boundary_crossings','generated','loaded',
+                  'max_tile_ops_seen','hitches_with_apply_or_tile_ops','hitches_with_worker_completion','hitches_with_new_fog_reveal')) {
+                $values[$field] = Read-Metric $runs[0] $field 200000 $true
+              }
+              if ($values.frames -eq 0 -or $values.wall_over_100 -gt $values.wall_over_50 -or
+                  $values.wall_over_50 -gt $values.frames) { throw 'inconsistent phase' }
+              $phaseMap[$key] = $values
+            }
+            return @{ private_gpu=$cfg[0].gpu; cap=$cap; vsync=$vsync; phases=$phaseMap }
           }
-          $values = @{}
+          $ready = $false
           try {
             $sha = & git -C $source rev-parse HEAD 2>$null
-            if ($LASTEXITCODE -ne 0 -or $sha -cne '523146bf75ec44d109ee0b4e4f22736612961d3f') { throw 'wrong source' }
+            $parent = & git -C $source rev-parse 'HEAD^' 2>$null
+            if ($LASTEXITCODE -ne 0 -or $sha -cne $before -or $parent -cne $after) { throw 'unexpected exact pair' }
+            $paths = @(& git -C $source diff --name-only $after $before 2>$null)
+            if ($LASTEXITCODE -ne 0 -or $paths.Count -ne 4 -or @($paths | Where-Object { !$files.Contains($_) }).Count -ne 0) { throw 'unexpected pair diff' }
             Assert-Content $probe 'c30a6178ace16291fe378d78125db66b884de380'
             Assert-Content 'tools/build-windows.ps1' '50b13fb026c96c9cae218a53ce947bdffd0f8aa7'
-            $check.source = $true
-            $text = Get-Content -Raw -LiteralPath (Join-Path $source $probe)
-            if (!$text.Contains('UF_CI_FRESH_PERF_PROFILE') -or !$text.Contains('uf-ci-fresh-perf-') -or
-                !$text.Contains('user://saves') -or !$text.Contains('six_chunk_boundaries_1x", 11000') -or
-                !$text.Contains('drag_1x", 6500') -or !$text.Contains('idle_1x", 6500')) { throw 'unexpected profile contract' }
-            $check.profile_contract = $true
             $tokens = $null; $errors = $null
             $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $source 'tools/build-windows.ps1'), [ref]$tokens, [ref]$errors)
             $entry = @($ast.FindAll({ param($node)
@@ -164,83 +199,58 @@ jobs:
             if ($errors.Count -ne 0 -or $entry.Count -ne 1) { throw 'cold import helper unavailable' }
             . ([scriptblock]::Create($entry[0].Extent.Text))
             New-Item -ItemType Directory -Path $work | Out-Null
-            Import-Project $project 'before-probe'
-            $check.import = $true
-            $watch = [Diagnostics.Stopwatch]::StartNew()
-            $res = Invoke-Engine $project 'uf-ci-fresh-perf-' 'UF_CI_FRESH_PERF_PROFILE' @(
-              '--audio-driver','Dummy','--rendering-method','gl_compatibility','--resolution','1280x720',
-              '--script','res://scripts/dev/perf_probe_fresh.gd','--','--uf-fresh-perf')
-            $watch.Stop()
-            $check.launched = $true
-            $check.exit_ok = ($res.code -eq 0)
-            $check.full_duration = $watch.ElapsedMilliseconds -ge 29500
-            $all = $res.out + [Environment]::NewLine + $res.err
-            $check.no_script_error = $all -notmatch '(?m)^\s*(SCRIPT ERROR|Parse Error):'
-            $check.probe_script_error = !$check.no_script_error -and $all -match '(?m)\bperf_probe_fresh\.gd:'
-            $check.guard_refused = $all -match '(?m)^UF_FRESH_PERF_REFUSED\s*$'
-            $lines = $res.out -split '\r?\n'
-            try {
-              $cfg = @(Data-Line $lines 'UF_FRESH_PERF_CONFIG ')
-              if ($cfg.Count -eq 1) {
-                $check.config_json = $true
-                $check.native_display = $cfg[0].display -ceq 'Windows'
-                $check.window = $cfg[0].resolution -ceq '(1280, 720)'
-                $check.seed = $cfg[0].seed -eq 20261130
-                $check.speed = $cfg[0].speed -eq 1
-                $check.adapter_present = $cfg[0].gpu -is [string] -and $cfg[0].gpu -ne ''
-                try {
-                  $null = Read-Metric $cfg[0] 'max_fps' 10000 $true
-                  $null = Read-Metric $cfg[0] 'vsync' 8 $true
-                  $check.clock_fields = $true
-                } catch {}
-              }
-            } catch {}
-            try {
-              $phases = @(Data-Line $lines 'UF_FRESH_PERF_PHASE ')
-              $check.phases_json = $phases.Count -eq 3
-              if ($check.phases_json) {
-                $phaseMap = @{}
-                foreach ($k in @('idle_1x','drag_1x','six_chunk_boundaries_1x')) {
-                  $rows = @($phases | Where-Object { $_.phase -ceq $k })
-                  if ($rows.Count -eq 1) { $phaseMap[$k] = $rows[0] }
-                }
-                $check.phase_names = $phaseMap.Count -eq 3 -and $cfg.Count -eq 1 -and $cfg[0].workload -ceq 'fresh-colony-two-founders-v1'
-                if ($check.phase_names) {
-                  $ok = $true; $workloadOk = $true
-                  foreach ($k in @('idle_1x','drag_1x','six_chunk_boundaries_1x')) {
-                    $m = @{}
-                    foreach ($field in @('p95','p99','process_p95','sample_cost_p95')) {
-                      $m[$field] = Read-Metric $phaseMap[$k] $field 60000 $false
-                    }
-                    foreach ($field in @('frames','wall_over_50','wall_over_100','boundary_crossings','generated','loaded',
-                        'max_tile_ops_seen','hitches_with_apply_or_tile_ops','hitches_with_worker_completion','hitches_with_new_fog_reveal')) {
-                      $m[$field] = Read-Metric $phaseMap[$k] $field 200000 $true
-                    }
-                    if ($m.frames -eq 0 -or $m.wall_over_100 -gt $m.wall_over_50 -or $m.wall_over_50 -gt $m.frames) { $ok = $false }
-                    $edges = if ($k -ceq 'six_chunk_boundaries_1x') { 6 } else { 0 }
-                    if ($m.boundary_crossings -ne $edges -or ($edges -eq 6 -and ($m.generated -lt 1 -or $m.loaded -lt 1))) { $workloadOk = $false }
-                    $values[$k] = $m
-                  }
-                  $check.numeric = $ok; $check.workload = $workloadOk
-                }
-              }
-            } catch {}
+            Copy-Item -LiteralPath $aProject -Destination $bProject -Recurse
+            foreach ($file in $files.Keys) {
+              Assert-Content $file $files[$file][0]
+              $outPath = Join-Path $bProject ($file.Substring(6))
+              $raw = Start-PrivateProcess 'git' @('-C',$source,'show',"$($after):$file") @{} $outPath
+              if ($raw.code -ne 0) { throw 'current overlay blob unavailable' }
+              Assert-Content $outPath $files[$file][1]
+            }
+            Import-Project $aProject 'before'
+            Import-Project $bProject 'after'
+            $ready = $true
           } catch {}
-          foreach ($field in $check.Keys) {
-            $safe = ([bool]$check[$field]).ToString().ToLowerInvariant()
-            Write-Output "UF_CAMERA_PREFLIGHT $field=$safe"
+          $summary = [ordered]@{}
+          foreach ($pass in @('A1','B1','B2','A2')) {
+            try {
+              if (!$ready) { throw 'source or import unavailable' }
+              $projectPath = if ($pass.StartsWith('A')) { $aProject } else { $bProject }
+              $witness = Frame-Witness $projectPath $pass
+              $summary[$pass] = $witness
+              Write-Output "UF_CAMERA_ABBA pass=$pass result=passed"
+              foreach ($phase in @('idle_1x','drag_1x','six_chunk_boundaries_1x')) {
+                $m = $witness.phases[$phase]
+                $line = "UF_CAMERA_FRAME pass=$pass phase=$phase frames=$($m.frames) p95=$(Public-Decimal $m.p95) p99=$(Public-Decimal $m.p99)"
+                $line += " process_p95=$(Public-Decimal $m.process_p95) sample_p95=$(Public-Decimal $m.sample_cost_p95)"
+                $line += " over50=$($m.wall_over_50) over100=$($m.wall_over_100) edges=$($m.boundary_crossings) loaded=$($m.loaded) generated=$($m.generated)"
+                $line += " tile_max=$($m.max_tile_ops_seen) apply_hitches=$($m.hitches_with_apply_or_tile_ops)"
+                $line += " generation_hitches=$($m.hitches_with_worker_completion) fog_hitches=$($m.hitches_with_new_fog_reveal)"
+                Write-Output $line
+              }
+            } catch { Write-Output "UF_CAMERA_ABBA pass=$pass result=failed" }
+            if ($observedDimensions.ContainsKey($pass)) {
+              $width = $observedDimensions[$pass][0]
+              $height = $observedDimensions[$pass][1]
+              Write-Output "UF_CAMERA_DIMENSION pass=$pass width=$width height=$height"
+            }
           }
-          $allowed = !$check.guard_refused -and !$check.probe_script_error
-          foreach ($field in $check.Keys) {
-            if ($field -notin @('guard_refused','probe_script_error') -and !$check[$field]) { $allowed = $false }
+          $configMatch = $false; $workMatch = $false
+          if ($summary.Count -eq 4) {
+            $reference = $summary.A1
+            $configMatch = $true; $workMatch = $true
+            foreach ($witness in $summary.Values) {
+              if ($witness.private_gpu -cne $reference.private_gpu -or $witness.cap -ne $reference.cap -or
+                  $witness.vsync -ne $reference.vsync) { $configMatch = $false }
+              foreach ($phase in @('idle_1x','drag_1x','six_chunk_boundaries_1x')) {
+                $want = if ($phase -ceq 'six_chunk_boundaries_1x') { 6 } else { 0 }
+                if ($witness.phases[$phase].boundary_crossings -ne $want -or
+                    $witness.phases[$phase].loaded -ne $reference.phases[$phase].loaded -or
+                    $witness.phases[$phase].generated -ne $reference.phases[$phase].generated) { $workMatch = $false }
+              }
+            }
           }
-          if (!$allowed) { exit 1 }
-          foreach ($phase in @('idle_1x','drag_1x','six_chunk_boundaries_1x')) {
-            $m = $values[$phase]
-            $line = "UF_CAMERA_BASELINE phase=$phase frames=$($m.frames) p95=$(Public-Decimal $m.p95) p99=$(Public-Decimal $m.p99)"
-            $line += " process_p95=$(Public-Decimal $m.process_p95) sample_p95=$(Public-Decimal $m.sample_cost_p95)"
-            $line += " over50=$($m.wall_over_50) over100=$($m.wall_over_100) edges=$($m.boundary_crossings) loaded=$($m.loaded) generated=$($m.generated)"
-            $line += " tile_max=$($m.max_tile_ops_seen) apply_hitches=$($m.hitches_with_apply_or_tile_ops)"
-            $line += " generation_hitches=$($m.hitches_with_worker_completion) fog_hitches=$($m.hitches_with_new_fog_reveal)"
-            Write-Output $line
-          }
+          $cfg = $configMatch.ToString().ToLowerInvariant()
+          $workload = $workMatch.ToString().ToLowerInvariant()
+          Write-Output "UF_CAMERA_ABBA config_match=$cfg work_match=$workload"
+          if ($summary.Count -ne 4) { exit 1 }
