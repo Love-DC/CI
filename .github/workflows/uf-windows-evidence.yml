@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -ne 1 -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '95f5ac86fc32e866ba26d9266ae464eea58a2bd4') {
+          if ($request.source_sha -cne '871eb911834b4514c30c02b8d77b26a0d428531f') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
