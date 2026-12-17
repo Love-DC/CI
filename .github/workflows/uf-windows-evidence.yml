@@ -78,6 +78,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $phase = 'stocked'
+          $script:coldRestore = 'unknown'
           try {
             $work = Join-Path $env:RUNNER_TEMP ('uf-first-meal-pair-' + [Guid]::NewGuid().ToString('N'))
             $profile = Join-Path $work ('uf-ci-first-meal-' + [Guid]::NewGuid().ToString('N'))
@@ -110,6 +111,11 @@ jobs:
                 }
                 $out = $stdout.GetAwaiter().GetResult()
                 $errors = $stderr.GetAwaiter().GetResult()
+                if ($entryFlag -ceq '--uf-first-meal-cold') {
+                  $restored = @($out -split '\r?\n' | Where-Object { $_ -ceq 'UF_FIRST_MEAL_COLD_RESTORED' }).Count
+                  if ($restored -eq 1) { $script:coldRestore = 'restored' }
+                  elseif ($restored -eq 0) { $script:coldRestore = 'not_restored' }
+                }
                 if ($process.ExitCode -ne 0 -or ($errors + $out) -match '(?m)^\s*(SCRIPT ERROR|Parse Error):') {
                   throw 'test process did not succeed'
                 }
@@ -136,5 +142,5 @@ jobs:
                 @($logs | Where-Object { $_ -ceq 'UF_FIRST_MEAL_COLD_EATEN' }).Count -ne 1) { throw 'continue markers' }
             Write-Output 'UF_FIRST_MEAL_PAIR phase=continue result=passed checks=10'
           } catch {
-            throw "UF_FIRST_MEAL_PAIR phase=$phase result=failed"
+            throw "UF_FIRST_MEAL_PAIR phase=$phase result=failed restore=$script:coldRestore"
           }
