@@ -1,0 +1,114 @@
+name: UF MIRA private ZIP preflight (one-time evidence only)
+on:
+  push:
+    branches: [ci/uf-mira-preview-once]
+    paths: ['.github/workflows/uf-mira-preview-once.yml']
+permissions:
+  contents: read
+jobs:
+  windows-mira-preflight:
+    if: github.repository == 'Love-DC/CI' && github.ref == 'refs/heads/ci/uf-mira-preview-once'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      EXPECTED_SHA: '604fffedba9f8d39fa5980be07ec8935afc584d7'
+    steps:
+      - name: Checkout fixed private candidate read-only
+        uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: 604fffedba9f8d39fa5980be07ec8935afc584d7
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Provision verified Godot 4.7.2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '4.7.2-stable'
+          $release = 'https://github.com/godotengine/godot/releases/download/' + $version
+          $assets = @{
+            'Godot_v4.7.2-stable_win64.exe.zip' = '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953'
+            'Godot_v4.7.2-stable_export_templates.tpz' = 'f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011'
+          }
+          foreach ($asset in $assets.GetEnumerator()) {
+            $file = Join-Path $env:RUNNER_TEMP $asset.Key
+            Invoke-WebRequest -Uri "$release/$($asset.Key)" -OutFile $file
+            if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $asset.Value) {
+              throw 'Official release asset failed SHA-256 verification.'
+            }
+          }
+          $editor = Join-Path $env:RUNNER_TEMP 'uf-editor'
+          $templates = Join-Path $env:RUNNER_TEMP 'uf-templates'
+          Expand-Archive -LiteralPath (Join-Path $env:RUNNER_TEMP 'Godot_v4.7.2-stable_win64.exe.zip') -DestinationPath $editor
+          [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $env:RUNNER_TEMP 'Godot_v4.7.2-stable_export_templates.tpz'), $templates)
+          $target = Join-Path $env:APPDATA 'Godot/export_templates/4.7.2.stable'
+          New-Item -ItemType Directory -Path $target -Force | Out-Null
+          Copy-Item -Path (Join-Path $templates 'templates/*') -Destination $target -Recurse -Force
+          $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64_console.exe'
+          if (!(Test-Path -LiteralPath $engine -PathType Leaf) -or !(Test-Path -LiteralPath (Join-Path $target 'windows_release_x86_64.exe') -PathType Leaf)) {
+            throw 'Expected Windows editor or release template missing.'
+          }
+          "UF_GODOT=$engine" >> $env:GITHUB_ENV
+      - name: Confirm native private Windows export and validate its MIRA staging layout
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          $work = Join-Path $env:RUNNER_TEMP 'uf-mira-private-evidence'
+          $output = Join-Path $source '.uf-tmp'
+          $phase = 'checkout'
+          try {
+            $sha = (& git -C $source rev-parse HEAD 2>$null)
+            if ($LASTEXITCODE -ne 0 -or $sha -cne $env:EXPECTED_SHA) { throw 'mismatch' }
+            New-Item -Path $work -ItemType Directory | Out-Null
+
+            $phase = 'build'
+            $pwsh = Join-Path $PSHOME 'pwsh.exe'
+            $builder = Join-Path $source 'tools/build-windows.ps1'
+            $buildArguments = @('-NoProfile', '-NonInteractive', '-File', ('"' + $builder + '"'),
+                                '-Godot', ('"' + $env:UF_GODOT + '"'))
+            $build = Start-Process -FilePath $pwsh -ArgumentList $buildArguments -WorkingDirectory $source -RedirectStandardOutput (Join-Path $work 'build-out.txt') -RedirectStandardError (Join-Path $work 'build-err.txt') -Wait -PassThru
+            if ($build.ExitCode -ne 0) { throw 'build failed' }
+            Write-Output 'UF_MIRA_WINDOWS_BUILD result=passed'
+
+            $phase = 'digest_record'
+            $leaf = 'UnbrokenFrontier-windows-x64-' + $env:EXPECTED_SHA.Substring(0, 12) + '.zip'
+            $archives = @(Get-ChildItem -LiteralPath $output -Filter $leaf -File -Recurse)
+            if ($archives.Count -ne 1 -or $archives[0].Name -cne $leaf) { throw 'wrong output' }
+            $zip = $archives[0].FullName
+            $record = (Get-Content -LiteralPath ($zip + '.sha256') -Raw).Trim()
+            $match = [regex]::Match($record, '\A([a-fA-F0-9]{64})  ' + [regex]::Escape($leaf) + '\z')
+            if (-not $match.Success) { throw 'wrong digest record' }
+            $digest = $match.Groups[1].Value
+
+            $phase = 'unit_tests'
+            $python = (Get-Command python -CommandType Application).Source
+            $testArguments = @('-m', 'unittest', 'discover', '-s', 'tools', '-p', 'test_mira_windows_preview.py')
+            $unit = Start-Process -FilePath $python -ArgumentList $testArguments -WorkingDirectory $source -RedirectStandardOutput (Join-Path $work 'unit-out.txt') -RedirectStandardError (Join-Path $work 'unit-err.txt') -Wait -PassThru
+            if ($unit.ExitCode -ne 0) { throw 'unit tests failed' }
+            Write-Output 'UF_MIRA_WINDOWS_UNIT result=passed'
+
+            $phase = 'mira_stage'
+            $stage = Join-Path $work 'candidate tree'
+            $toolPath = Join-Path $source 'tools/mira_windows_preview.py'
+            $stageArguments = @(('"' + $toolPath + '"'), ('"' + $zip + '"'),
+                                '--stage', ('"' + $stage + '"'), '--revision', $env:EXPECTED_SHA,
+                                '--sha256', $digest, '--sequence', '1')
+            $probe = Start-Process -FilePath $python -ArgumentList $stageArguments -WorkingDirectory $source -RedirectStandardOutput (Join-Path $work 'stage-out.txt') -RedirectStandardError (Join-Path $work 'stage-err.txt') -Wait -PassThru
+            if ($probe.ExitCode -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $stage 'catalog.json') -PathType Leaf)) {
+              throw 'UF MIRA stage failed'
+            }
+          } catch {
+            # Fixed labels only: never expose private exceptions/logs/paths.
+            throw ('UF_MIRA_WINDOWS_PREFLIGHT result=failed phase=' + $phase)
+          } finally {
+            foreach ($privateFolder in @($work, $output)) {
+              Remove-Item -LiteralPath $privateFolder -Force -Recurse -ErrorAction SilentlyContinue
+            }
+          }
+          Write-Output 'UF_MIRA_WINDOWS_PREFLIGHT result=passed'
