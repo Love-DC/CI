@@ -1,4 +1,4 @@
-name: UF First Meal and Cold Restore Windows verification (evidence only)
+name: UF First Meal and Cold Continue Windows verification (evidence only)
 on:
   push:
     branches: [ci/uf-321-windows-evidence]
@@ -10,7 +10,7 @@ jobs:
   windows-evidence:
     if: github.repository == 'Love-DC/CI'
     runs-on: windows-2025
-    timeout-minutes: 18
+    timeout-minutes: 27
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,7 +19,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: 7ed0736a8b4128120151f1316ce0970148b5743f
+          ref: 26d4bb366689aa52d173aec8e265995b9b357320
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
@@ -39,7 +39,7 @@ jobs:
       - name: Import the approved Windows project privately
         shell: pwsh
         env:
-          EXPECTED_SHA: 7ed0736a8b4128120151f1316ce0970148b5743f
+          EXPECTED_SHA: 26d4bb366689aa52d173aec8e265995b9b357320
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
@@ -51,8 +51,8 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or $sha -cne $env:EXPECTED_SHA) { throw 'unexpected source' }
             $scriptBlob = & git -C $source hash-object --path=godot/scripts/dev/test_fresh_first_meal.gd 'godot/scripts/dev/test_fresh_first_meal.gd' 2>$null
             if ($LASTEXITCODE -ne 0 -or $scriptBlob -cne '459ff9634acb16801e1029a098bbadad68353711') { throw 'unexpected test script' }
-            $coldBlob = & git -C $source hash-object --path=godot/scripts/dev/test_first_meal_cold_restore.gd 'godot/scripts/dev/test_first_meal_cold_restore.gd' 2>$null
-            if ($LASTEXITCODE -ne 0 -or $coldBlob -cne 'e3a9954193f5bd7472a7f643d56fb7ebd963c1a1') { throw 'unexpected cold script' }
+            $coldBlob = & git -C $source hash-object --path=godot/scripts/dev/test_first_meal_cold_continue.gd 'godot/scripts/dev/test_first_meal_cold_continue.gd' 2>$null
+            if ($LASTEXITCODE -ne 0 -or $coldBlob -cne '816cd25ffe8eaa1eef63f7ef862697414a49442f') { throw 'unexpected cold script' }
             if (Test-Path -LiteralPath (Join-Path $project '.godot')) { throw 'unexpected import cache' }
             New-Item -ItemType Directory -Path $work | Out-Null
             $tokens = $null
@@ -164,6 +164,7 @@ jobs:
           # This is a second executable instance, reached only after the first
           # process passed, fully exited, and disposed above. The profile is unchanged.
           $restore = 'unknown'
+          $detail = 'unknown'
           $cold = $null
           try {
             $start = [System.Diagnostics.ProcessStartInfo]::new()
@@ -176,13 +177,14 @@ jobs:
             $start.Environment['UF_CI_FIRST_MEAL_PROFILE'] = $profile
             foreach ($arg in @('--windowed', '--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility',
                 '--resolution', '900x600', '--path', $project, '--script',
-                'res://scripts/dev/test_first_meal_cold_restore.gd', '--', '--uf-first-meal-cold-restore-only')) {
+                'res://scripts/dev/test_first_meal_cold_continue.gd', '--', '--uf-first-meal-cold', '--uf-test-clock-wait')) {
               $start.ArgumentList.Add($arg)
             }
             $cold = [System.Diagnostics.Process]::Start($start)
             $coldOut = $cold.StandardOutput.ReadToEndAsync()
             $coldErr = $cold.StandardError.ReadToEndAsync()
-            if (-not $cold.WaitForExit(90000)) {
+            if (-not $cold.WaitForExit(440000)) {
+              $detail = 'cold_timeout'
               $cold.Kill($true)
               $cold.WaitForExit()
               throw 'continue timed out'
@@ -193,15 +195,33 @@ jobs:
             $restored = @($lines | Where-Object { $_ -ceq 'UF_FIRST_MEAL_COLD_RESTORED' }).Count
             if ($restored -eq 1) { $restore = 'restored' }
             elseif ($restored -eq 0) { $restore = 'not_restored' }
-            $markers = @($lines | Where-Object { $_.StartsWith('UF_FIRST_MEAL_COLD_RESTORE_RESULT ') })
-            if ($cold.ExitCode -ne 0 -or ($errors + $out) -match '(?m)^\s*(SCRIPT ERROR|Parse Error):' -or
-                $restored -ne 1 -or $markers.Count -ne 1 -or
-                $markers[0] -cne 'UF_FIRST_MEAL_COLD_RESTORE_RESULT passed=7 total=7 failed=0') {
-              throw 'restore-only assertions did not pass'
+            $known = @('speed_control_missing', 'speed_not_running', 'capture_initial_guard_refused',
+              'capture_actor_or_pantry_unavailable', 'capture_normal_clock_not_restored',
+              'capture_pantry_or_checkpoint_changed', 'capture_threshold_not_reached', 'capture_overshot_threshold',
+              'normal_clock_lost', 'consumption_checkpoint_changed', 'no_hunger_within_window',
+              'hungry_without_original_pantry_target', 'pantry_target_without_confirmed_consumption')
+            $prefix = 'UF_FIRST_MEAL_COLD_DETAIL phase='
+            $detailLines = @($lines | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) })
+            if ($detailLines.Count -eq 1) {
+              $sample = $detailLines[0].Substring($prefix.Length)
+              foreach ($fixed in $known) { if ($sample -ceq $fixed) { $detail = $fixed; break } }
             }
-            Write-Output 'UF_FIRST_MEAL_PAIR phase=restore result=passed checks=7'
+            $eaten = @($lines | Where-Object { $_ -ceq 'UF_FIRST_MEAL_COLD_EATEN' }).Count
+            $markers = @($lines | Where-Object { $_.StartsWith('UF_FIRST_MEAL_COLD_RESULT ') })
+            $normal = @($lines | Where-Object { $_ -ceq 'UF_FIRST_MEAL_COLD_NORMAL_CONSUMED' }).Count
+            $compressed = @($lines | Where-Object { $_ -ceq 'UF_FIRST_MEAL_COLD_WAIT diagnostic=accelerated_to_threshold' }).Count
+            $skipped = @($lines | Where-Object { $_ -ceq 'UF_FIRST_MEAL_COLD_WAIT diagnostic=already_near_threshold' }).Count
+            $kind = 'unknown'
+            if ($compressed -eq 1 -and $skipped -eq 0) { $kind = 'clock-compressed' }
+            elseif ($skipped -eq 1 -and $compressed -eq 0) { $kind = 'near-threshold-skip' }
+            if ($normal -ne 1 -or $kind -ceq 'unknown' -or $cold.ExitCode -ne 0 -or ($errors + "`n" + $out) -match '(?m)^\s*(SCRIPT ERROR|Parse Error):' -or
+                $restored -ne 1 -or $eaten -ne 1 -or $markers.Count -ne 1 -or
+                $markers[0] -cne 'UF_FIRST_MEAL_COLD_RESULT passed=11 total=11 failed=0') {
+              throw 'continue assertions did not pass'
+            }
+            Write-Output "UF_FIRST_MEAL_PAIR phase=continue result=passed checks=11 kind=$kind"
           } catch {
-            throw "UF_FIRST_MEAL_PAIR phase=restore result=failed restore=$restore"
+            throw "UF_FIRST_MEAL_PAIR phase=continue result=failed restore=$restore detail=$detail"
           } finally {
             if ($null -ne $cold) { $cold.Dispose() }
           }
