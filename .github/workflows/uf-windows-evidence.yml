@@ -1,7 +1,7 @@
 name: UF Windows verification (evidence only)
 on:
   push:
-    branches: [ci/uf-303-windows-evidence]
+    branches: [ci/uf-308-windows-evidence]
     paths:
       - 'requests/uf-windows-evidence.json'
       - '.github/workflows/uf-windows-evidence.yml'
@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -ne 1 -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '7a1d78db95726f3611ecd48b608dfb37486b3e6f') {
+          if ($request.source_sha -cne '88a5f7e3cf12fe02a55a12267f3e6b5c52f02e74') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -244,7 +244,7 @@ jobs:
             if ($process.ExitCode -ne 0 -or ($lines -join '|') -cne ($expected -join '|')) { throw 'test failed' }
           } catch { throw 'UF_PLANK_CI result=failed' }
           foreach ($signal in $expected) { Write-Output $signal }
-      - name: Verify discovered deposit inspection privately
+      - name: Verify named drill target and fog limits privately
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -272,7 +272,7 @@ jobs:
               try { $process.Kill($true) } catch {}
               throw 'timed out'
             }
-            $expected = '[UNDERGROUND_RESULT] checks=23 failures=0'
+            $expected = '[UNDERGROUND_RESULT] checks=35 failures=0'
             $markers = @($stdout.GetAwaiter().GetResult() -split '\r?\n' |
               Where-Object { $_.StartsWith('[UNDERGROUND_RESULT]') })
             $errors = $stderr.GetAwaiter().GetResult()
@@ -281,8 +281,8 @@ jobs:
               throw 'test failed'
             }
           } catch {
-            throw 'UF_UNDERGROUND_INSPECTION_CI result=failed'
+            throw 'UF_DRILL_TARGET_CI result=failed'
           } finally {
             if ($null -ne $process) { $process.Dispose() }
           }
-          Write-Output 'UF_UNDERGROUND_INSPECTION_CI result=passed checks=23'
+          Write-Output 'UF_DRILL_TARGET_CI result=passed checks=35'
