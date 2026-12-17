@@ -108,7 +108,8 @@ jobs:
             $rules = [ordered]@{
               'clean_checkout' = 'Build from a clean Git worktree'
               'engine_version' = 'Expected Godot 4'
-              'import' = 'Godot import (failed|logged errors)'
+              'import_retry' = 'Godot import retry (failed|logged errors)'
+              'import_bootstrap' = 'Godot import (failed|logged (?:unexpected )?errors)'
               'export' = 'Godot export (failed|logged errors)'
               'package_layout' = 'Missing or empty output|not a Windows|Invalid Windows PE'
               'extracted_package' = 'Missing or changed file after extracting'
@@ -124,7 +125,7 @@ jobs:
               }
             }
             Write-Output "UF_WINDOWS_RESULT failure_stage=$failure"
-            if ($failure -in @('import','export','startup')) {
+            if ($failure -in @('import_bootstrap','import_retry','export','startup')) {
               # Only predeclared category counts; never print any log contents.
               $category = [ordered]@{ extension=0; scripts=0; assets=0; known_capture=0; resource_exit=0; template=0; resource_tools=0; other=0 }
               $total = 0
@@ -132,7 +133,7 @@ jobs:
                 $outDir = Get-ChildItem -LiteralPath (Join-Path $source '.uf-tmp') -Directory -Filter 'windows-*' |
                   Sort-Object LastWriteTime -Descending | Select-Object -First 1
                 if ($null -ne $outDir) {
-                  $logName = @{ import='import.log'; export='export.log'; startup='smoke.log' }[$failure]
+                  $logName = @{ import_bootstrap='import-bootstrap.log'; import_retry='import.log'; export='export.log'; startup='smoke.log' }[$failure]
                   $log = Join-Path $outDir.FullName $logName
                   foreach ($line in Get-Content -LiteralPath $log -ErrorAction Stop) {
                     if ($line -notmatch '^\s*(SCRIPT ERROR|ERROR|Parse Error):') { continue }
@@ -150,7 +151,7 @@ jobs:
                   }
                 }
               } catch {
-                Write-Output 'UF_WINDOWS_IMPORT diagnostic_log_unavailable'
+                Write-Output 'UF_WINDOWS_DIAGNOSTIC log_unavailable'
               }
               Write-Output "UF_WINDOWS_DIAGNOSTIC stage=$failure total=$total extension=$($category.extension) scripts=$($category.scripts) assets=$($category.assets) known_capture=$($category.known_capture) resource_exit=$($category.resource_exit) template=$($category.template) resource_tools=$($category.resource_tools) other=$($category.other)"
             }
