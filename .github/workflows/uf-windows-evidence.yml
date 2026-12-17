@@ -1,7 +1,7 @@
-name: UF native Windows group input evidence
+name: UF native Windows session, help and mine evidence
 on:
   push:
-    branches: [ci/uf-box-select-windows-evidence]
+    branches: [ci/uf-session-time-mine-windows-evidence]
     paths:
       - '.github/workflows/uf-windows-evidence.yml'
 permissions:
@@ -16,7 +16,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: 04b658e9b557b030c27f8d514e72dc38a5ac7d55
+          ref: 89d3b91e5b07caf01f1a4d4162526914f239c8ad
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
@@ -28,13 +28,21 @@ jobs:
           $ProgressPreference = 'SilentlyContinue'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
           $project = Join-Path $source 'godot'
-          $probe = 'godot/scripts/dev/test_group_pointer_player_entry.gd'
           $stage = 'source_identity'
           try {
             $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne '04b658e9b557b030c27f8d514e72dc38a5ac7d55') { throw 'source mismatch' }
-            $actual = (& git -C $source rev-parse "HEAD:$probe" 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne 'dc1c07b30a449ff74f07f31ab326790129c58d43') { throw 'probe mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '89d3b91e5b07caf01f1a4d4162526914f239c8ad') { throw 'source mismatch' }
+            $probes = @(
+              @{ Name = 'groups'; Prefix = 'uf-control-group'; File = 'test_session_control_groups.gd'; Hash = '1d90fdae015a1d3d7245686f262da17797f3a4d2'; Summary = 'UF_SESSION_CONTROL_GROUP pass=16 total=16'; Pass = '^\[PASS\] '; Total = 16 },
+              @{ Name = 'help'; Prefix = 'uf-time-help'; File = 'test_time_help_controls.gd'; Hash = 'c910faf38e37bd01cc4ac97f1c16dd3bedf96b9a'; Summary = 'UF_TIME_HELP passed=12 total=12'; Pass = '^GROUP_INPUT PASS '; Total = 12 },
+              @{ Name = 'mine'; Prefix = 'uf-mine-claim'; File = 'test_mine_claim_feedback.gd'; Hash = 'fbc975358545a14572689c775cc0bed4f57c91a7'; Summary = 'UF_MINE_CLAIM_FEEDBACK passes=12 total=12'; Pass = '^\[PASS\] '; Total = 12 }
+            )
+            foreach ($probe in $probes) {
+              $actual = (& git -C $source rev-parse "HEAD:godot/scripts/dev/$($probe.File)" 2>$null | Out-String).Trim()
+              if ($LASTEXITCODE -ne 0 -or $actual -cne $probe.Hash) { throw 'probe mismatch' }
+            }
+            $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/finite_test_profile_guard.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'e6ca46d5845c2e8ce32bb977484e666ededf4e4e') { throw 'profile guard mismatch' }
             $stage = 'engine_identity'
             $work = Join-Path $env:RUNNER_TEMP ('uf-native-evidence-' + [guid]::NewGuid().ToString('N'))
             New-Item -ItemType Directory -Path $work | Out-Null
@@ -62,11 +70,10 @@ jobs:
             }
 
             $stage = 'clean_import'
-            $profile = Join-Path $work ('uf-group-input-' + [guid]::NewGuid().ToString('N'))
+            $profile = Join-Path $work ('uf-import-' + [guid]::NewGuid().ToString('N'))
             New-Item -ItemType Directory -Path $profile | Out-Null
             $env:APPDATA = $profile
             $env:LOCALAPPDATA = $profile
-            $env:UF_CI_GROUP_INPUT_PROFILE = $profile
             $projectArg = '"' + $project + '"'
             $errorPattern = '^\s*(?:SCRIPT ERROR|ERROR|Parse Error):'
             $importArgs = @('--headless', '--audio-driver', 'Dummy', '--path', $projectArg, '--editor', '--import')
@@ -80,27 +87,22 @@ jobs:
               $import = Invoke-WindowProcess 'import-translation-bootstrap' $importArgs 300000
               if ($import.Code -ne 0 -or @($import.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'failed translation bootstrap import' }
             }
-            $profileData = Join-Path $profile 'Godot/app_userdata/Unbroken Frontier'
-            if (Test-Path -LiteralPath (Join-Path $profileData 'saves')) { throw 'profile is not new' }
-
-            $stage = 'native_probe'
-            $window = Invoke-WindowProcess 'native' @('--audio-driver', 'Dummy', '--fixed-fps', '60', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', 'res://scripts/dev/test_group_pointer_player_entry.gd') 120000
-            if ($window.Code -ne 0) { throw 'window probe exit failed' }
-            if (@($window.Lines | Where-Object { $_ -match $errorPattern -or $_ -match '^GROUP_INPUT (?:FAIL|SKIP)\b' }).Count -ne 0) { throw 'window probe reported errors or skipped' }
-            $summary = @($window.Lines | Where-Object { $_ -cmatch '^UF_GROUP_INPUT\b' })
-            if ($summary.Count -ne 1 -or $summary[0] -cne 'UF_GROUP_INPUT passed=12 total=12' -or
-                @($window.Lines | Where-Object { $_ -cmatch '^GROUP_INPUT PASS ' }).Count -ne 12) { throw 'missing exact twelve-step outcome' }
-
-            $stage = 'native_dimensions'
-            foreach ($name in @('drag', 'order')) {
-              $image = [IO.File]::ReadAllBytes((Join-Path $profileData "group-input-$name.png"))
-              if ($image.Length -lt 24 -or ($image[0..7] -join ',') -cne '137,80,78,71,13,10,26,10' -or [Text.Encoding]::ASCII.GetString($image, 12, 4) -cne 'IHDR') { throw 'rendered frame missing' }
-              $width = ([int]$image[16] -shl 24) + ([int]$image[17] -shl 16) + ([int]$image[18] -shl 8) + [int]$image[19]
-              $height = ([int]$image[20] -shl 24) + ([int]$image[21] -shl 16) + ([int]$image[22] -shl 8) + [int]$image[23]
-              if ($width -ne 900 -or $height -ne 600) { throw 'rendered frame size mismatch' }
+            foreach ($probe in $probes) {
+              $stage = $probe.Name
+              $profile = Join-Path $work ($probe.Prefix + '-' + [guid]::NewGuid().ToString('N'))
+              New-Item -ItemType Directory -Path $profile | Out-Null
+              $env:APPDATA = $profile
+              $env:LOCALAPPDATA = $profile
+              $env:UF_CI_ISOLATED_PROFILE = $profile
+              if (@(Get-ChildItem -Force -LiteralPath $profile).Count -ne 0) { throw 'profile is not empty' }
+              $window = Invoke-WindowProcess $probe.Name @('--audio-driver', 'Dummy', '--fixed-fps', '60', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', ('res://scripts/dev/' + $probe.File)) 120000
+              if ($window.Code -ne 0) { throw 'window probe exit failed' }
+              if (@($window.Lines | Where-Object { $_ -match $errorPattern -or $_ -match '^(?:GROUP_INPUT (?:FAIL|SKIP)|\[(?:FAIL|SKIP)\])' }).Count -ne 0) { throw 'window probe reported errors or skipped' }
+              if (@($window.Lines | Where-Object { $_ -ceq $probe.Summary }).Count -ne 1 -or
+                  @($window.Lines | Where-Object { $_ -cmatch $probe.Pass }).Count -ne $probe.Total) { throw 'missing exact outcome' }
             }
-            Write-Output 'UF_GROUP_INPUT passed=12 total=12 display=Windows viewport=900x600 exit=0'
+            Write-Output 'UF_SESSION_TIME_MINE_WINDOWS groups=16/16 help=12/12 mine=12/12 viewport=900x600 exit=0'
           } catch {
-            Write-Output "UF_GROUP_INPUT_WINDOWS failed_stage=$stage"
+            Write-Output "UF_SESSION_TIME_MINE_WINDOWS failed_stage=$stage"
             exit 1
           }
