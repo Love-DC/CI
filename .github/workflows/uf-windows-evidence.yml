@@ -114,6 +114,15 @@ jobs:
             $pass = @($window.Lines | Where-Object { $_ -cmatch '^\[PASS\] ' }).Count
             $fail = @($window.Lines | Where-Object { $_ -cmatch '^\[FAIL\] ' }).Count
             Write-Output "UF_WALK_QUEUE_WINDOWS checks_passed=$pass checks_failed=$fail exit=$($window.Code)"
+            $index = 0
+            foreach ($line in $window.Lines) {
+              if ($line -cmatch '^\[(PASS|FAIL)\] ') {
+                $index++
+                if ($index -le 17 -and $Matches[1] -ceq 'FAIL') {
+                  Write-Output "UF_WALK_QUEUE_ASSERT index=$index passed=false"
+                }
+              }
+            }
             if ($window.Code -ne 0 -or $pass -ne 17 -or $fail -ne 0) { throw 'queue checks failed' }
             $queueErrors = @($window.Lines | Where-Object { $_ -match $errorPattern -and $_ -cnotmatch '^ERROR: \d+ resources still in use at exit \(run with --verbose for details\)\.$' })
             if ($queueErrors.Count -ne 0) { throw 'queue reported runtime errors' }
