@@ -1,7 +1,7 @@
-name: UF Pantry Intake Windows verification (evidence only)
+name: UF Meal Reserve Windows verification (evidence only)
 on:
   push:
-    branches: [ci/uf-326-windows-evidence]
+    branches: [ci/uf-331-windows-evidence]
     paths:
       - 'requests/uf-windows-evidence.json'
       - '.github/workflows/uf-windows-evidence.yml'
@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -ne 1 -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne 'b7bf02eea23bed27e7321f3433f807ad2f0055ee') {
+          if ($request.source_sha -cne '04b15f3b5a91ce80268ce19a617722f1450838bb') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -58,7 +58,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
           $project = Join-Path $source 'godot'
-          $work = Join-Path $env:RUNNER_TEMP 'uf-326-private'
+          $work = Join-Path $env:RUNNER_TEMP 'uf-331-private'
           $engine = $env:UF_GODOT
           try {
             $sha = & git -C $source rev-parse HEAD 2>$null
@@ -83,20 +83,24 @@ jobs:
               & $engine --headless --path $project --editor --import --log-file $log *> (Join-Path $work 'private-console.log')
               return $LASTEXITCODE
             } *> (Join-Path $work 'private-import-status.log')
-          } catch { throw 'UF_PANTRY_INTAKE_IMPORT_CI result=failed' }
-          Write-Output 'UF_PANTRY_INTAKE_IMPORT_CI result=passed'
-      - name: Verify pantry intake and cold restore privately
+          } catch { throw 'UF_MEAL_RESERVE_IMPORT_CI result=failed' }
+          Write-Output 'UF_MEAL_RESERVE_IMPORT_CI result=passed'
+      - name: Verify single-stove reserve and cold restore privately
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
           $project = Join-Path $source 'godot'
-          $work = Join-Path $env:RUNNER_TEMP 'uf-326-private'
-          $profile = Join-Path $work ('uf-pantry-intake-' + [Guid]::NewGuid().ToString('N'))
+          $work = Join-Path $env:RUNNER_TEMP 'uf-331-private'
+          $profile = Join-Path $work ('uf-meal-reserve-' + [Guid]::NewGuid().ToString('N'))
           $local = Join-Path $work 'local'
           try {
-            $scriptSha = & git -C $source hash-object -- 'godot/scripts/dev/test_pantry_auto_intake.gd' 2>$null
-            if ($LASTEXITCODE -ne 0 -or $scriptSha -cne 'c9ae6cae9b5d4f8da65e5a18ea1887f1cfe89ff8') { throw 'unexpected pantry probe' }
+            $scriptSha = & git -C $source hash-object -- 'godot/scripts/dev/test_meal_reserve.gd' 2>$null
+            if ($LASTEXITCODE -ne 0 -or $scriptSha -cne '9e404d6f72381e191e7794cc6b78664318951071') { throw 'unexpected reserve probe' }
+            $controllerSha = & git -C $source hash-object -- 'godot/scripts/dev/colony_exploration.gd' 2>$null
+            if ($LASTEXITCODE -ne 0 -or $controllerSha -cne '46d4c3f11a1b0ccd96c54b4e3f4894a7213e1485') { throw 'unexpected controller' }
+            $modelSha = & git -C $source hash-object -- 'godot/scripts/world/colony_state.gd' 2>$null
+            if ($LASTEXITCODE -ne 0 -or $modelSha -cne '005a5ecaa152395247b792d0c989827e486332ca') { throw 'unexpected state ledger' }
             New-Item -ItemType Directory -Path $profile, $local | Out-Null
             foreach ($phase in @('play', 'cold')) {
               $process = $null
@@ -109,46 +113,46 @@ jobs:
                 $start.Environment['APPDATA'] = $profile
                 $start.Environment['LOCALAPPDATA'] = $local
                 $args = @('--headless', '--fixed-fps', '60', '--path', $project,
-                  '--script', 'res://scripts/dev/test_pantry_auto_intake.gd')
-                if ($phase -ceq 'cold') { $args += @('--', '--pantry-cold') }
+                  '--script', 'res://scripts/dev/test_meal_reserve.gd')
+                if ($phase -ceq 'cold') { $args += @('--', '--meal-reserve-cold') }
                 foreach ($arg in $args) { $start.ArgumentList.Add($arg) }
                 $process = [System.Diagnostics.Process]::Start($start)
                 $stdout = $process.StandardOutput.ReadToEndAsync()
                 $stderr = $process.StandardError.ReadToEndAsync()
-                if (-not $process.WaitForExit(120000)) {
+                if (-not $process.WaitForExit(180000)) {
                   try { $process.Kill($true) } catch {}
                   throw 'timed out'
                 }
                 $out = $stdout.GetAwaiter().GetResult()
                 $err = $stderr.GetAwaiter().GetResult()
-                $markers = @($out -split '\r?\n' | Where-Object { $_.StartsWith('UF_PANTRY_INTAKE ') })
+                $markers = @($out -split '\r?\n' | Where-Object { $_.StartsWith('UF_MEAL_RESERVE ') })
                 $expected = if ($phase -ceq 'play') {
-                  'UF_PANTRY_INTAKE phase=play passed=19 total=19'
+                  'UF_MEAL_RESERVE phase=play passed=22 total=22'
                 } else {
-                  'UF_PANTRY_INTAKE phase=cold passed=6 total=6'
+                  'UF_MEAL_RESERVE phase=cold passed=4 total=4'
                 }
                 if ($process.ExitCode -ne 0 -or $markers.Count -ne 1 -or $markers[0] -cne $expected -or
                     ($out + "`n" + $err) -match '(?m)^\s*(SCRIPT ERROR|Parse Error):') {
                   throw 'focused check failed'
                 }
               } catch {
-                if ($phase -ceq 'play') { throw 'UF_PANTRY_INTAKE_CI phase=play result=failed' }
-                throw 'UF_PANTRY_INTAKE_CI phase=cold result=failed'
+                if ($phase -ceq 'play') { throw 'UF_MEAL_RESERVE_CI phase=play result=failed' }
+                throw 'UF_MEAL_RESERVE_CI phase=cold result=failed'
               } finally {
                 if ($null -ne $process) { $process.Dispose() }
               }
               if ($phase -ceq 'play') {
-                Write-Output 'UF_PANTRY_INTAKE_CI phase=play result=passed checks=19'
+                Write-Output 'UF_MEAL_RESERVE_CI phase=play result=passed checks=22'
               } else {
-                Write-Output 'UF_PANTRY_INTAKE_CI phase=cold result=passed checks=6'
+                Write-Output 'UF_MEAL_RESERVE_CI phase=cold result=passed checks=4'
               }
             }
           } catch {
-            if ($_.Exception.Message -ceq 'UF_PANTRY_INTAKE_CI phase=play result=failed') {
-              throw 'UF_PANTRY_INTAKE_CI phase=play result=failed'
+            if ($_.Exception.Message -ceq 'UF_MEAL_RESERVE_CI phase=play result=failed') {
+              throw 'UF_MEAL_RESERVE_CI phase=play result=failed'
             }
-            if ($_.Exception.Message -ceq 'UF_PANTRY_INTAKE_CI phase=cold result=failed') {
-              throw 'UF_PANTRY_INTAKE_CI phase=cold result=failed'
+            if ($_.Exception.Message -ceq 'UF_MEAL_RESERVE_CI phase=cold result=failed') {
+              throw 'UF_MEAL_RESERVE_CI phase=cold result=failed'
             }
-            throw 'UF_PANTRY_INTAKE_CI result=failed'
+            throw 'UF_MEAL_RESERVE_CI result=failed'
           }
