@@ -1,7 +1,7 @@
-name: UF Blueprint Cancel Windows verification (evidence only)
+name: UF Construction Staffing Windows verification (evidence only)
 on:
   push:
-    branches: [ci/uf-311-windows-evidence]
+    branches: [ci/uf-313-windows-evidence]
     paths:
       - 'requests/uf-windows-evidence.json'
       - '.github/workflows/uf-windows-evidence.yml'
@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -ne 1 -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '73297077f658a4c618eda113bd2558f20cb113c9') {
+          if ($request.source_sha -cne 'a4b2d6e478b21b652829b93ddc06e2eead2f782b') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -58,7 +58,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
           $project = Join-Path $source 'godot'
-          $work = Join-Path $env:RUNNER_TEMP 'uf-311-private'
+          $work = Join-Path $env:RUNNER_TEMP 'uf-313-private'
           $engine = $env:UF_GODOT
           try {
             $sha = & git -C $source rev-parse HEAD 2>$null
@@ -81,16 +81,16 @@ jobs:
               & $engine --headless --path $project --editor --import --log-file $log *> (Join-Path $work 'private-console.log')
               return $LASTEXITCODE
             } *> (Join-Path $work 'private-import-status.log')
-          } catch { throw 'UF_BLUEPRINT_CANCEL_IMPORT_CI result=failed' }
-          Write-Output 'UF_BLUEPRINT_CANCEL_IMPORT_CI result=passed'
-      - name: Verify exact blueprint cancellation regression privately
+          } catch { throw 'UF_CONSTRUCTION_STAFF_IMPORT_CI result=failed' }
+          Write-Output 'UF_CONSTRUCTION_STAFF_IMPORT_CI result=passed'
+      - name: Verify exact construction staffing regression privately
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $work = Join-Path $env:RUNNER_TEMP 'uf-311-private'
+          $work = Join-Path $env:RUNNER_TEMP 'uf-313-private'
           $process = $null
           try {
-            $profile = Join-Path $work ('uf-cancel-bp-' + [Guid]::NewGuid().ToString('N'))
+            $profile = Join-Path $work ('uf-construction-staff-' + [Guid]::NewGuid().ToString('N'))
             $local = Join-Path $work 'local'
             New-Item -ItemType Directory -Path $profile, $local | Out-Null
             $start = [System.Diagnostics.ProcessStartInfo]::new()
@@ -101,7 +101,7 @@ jobs:
             $start.Environment['APPDATA'] = $profile
             $start.Environment['LOCALAPPDATA'] = $local
             $project = Join-Path $env:GITHUB_WORKSPACE 'source/godot'
-            foreach ($arg in @('--headless', '--fixed-fps', '60', '--path', $project, '--script', 'res://scripts/dev/test_blueprint_cancel_refund.gd')) {
+            foreach ($arg in @('--headless', '--fixed-fps', '60', '--path', $project, '--script', 'res://scripts/dev/test_construction_staff.gd')) {
               $start.ArgumentList.Add($arg)
             }
             $process = [System.Diagnostics.Process]::Start($start)
@@ -111,17 +111,17 @@ jobs:
               try { $process.Kill($true) } catch {}
               throw 'timed out'
             }
-            $expected = 'UF_BLUEPRINT_CANCEL passed=17 total=17'
+            $expected = 'UF_CONSTRUCTION_STAFF passed=8 total=8'
             $markers = @($stdout.GetAwaiter().GetResult() -split '\r?\n' |
-              Where-Object { $_.StartsWith('UF_BLUEPRINT_CANCEL ') })
+              Where-Object { $_.StartsWith('UF_CONSTRUCTION_STAFF ') })
             $errors = $stderr.GetAwaiter().GetResult()
             if ($process.ExitCode -ne 0 -or $markers.Count -ne 1 -or $markers[0] -cne $expected -or
                 $errors -match '(?m)^\s*(SCRIPT ERROR|Parse Error):') {
               throw 'test failed'
             }
           } catch {
-            throw 'UF_BLUEPRINT_CANCEL_CI result=failed'
+            throw 'UF_CONSTRUCTION_STAFF_CI result=failed'
           } finally {
             if ($null -ne $process) { $process.Dispose() }
           }
-          Write-Output 'UF_BLUEPRINT_CANCEL_CI result=passed checks=17'
+          Write-Output 'UF_CONSTRUCTION_STAFF_CI result=passed checks=8'
