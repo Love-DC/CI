@@ -1,7 +1,7 @@
-name: UF first-day mouse input evidence
+name: UF Work, stove orders and zoned source evidence
 on:
   push:
-    branches: [ci/uf-first-day-mouse-evidence]
+    branches: [ci/uf-work-stove-stockpile-evidence]
     paths:
       - '.github/workflows/uf-windows-evidence.yml'
 permissions:
@@ -10,13 +10,13 @@ jobs:
   windows-evidence:
     if: github.repository == 'Love-DC/CI'
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - name: Checkout approved private source read-only
         uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: 1b657c4630ab92290e61c3e28e737fe18c89a62e
+          ref: 8930e4fc7e7b9e84415bf123ed7b23a29d4c337e
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
@@ -31,13 +31,14 @@ jobs:
           $stage = 'source_identity'
           try {
             $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne '1b657c4630ab92290e61c3e28e737fe18c89a62e') { throw 'source mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '8930e4fc7e7b9e84415bf123ed7b23a29d4c337e') { throw 'source mismatch' }
             $probes = @(
-              @{ Name = 'guide'; Prefix = 'uf-guide-start'; File = 'test_guide_start_button.gd'; Hash = 'e7a9ebd96f8359dc9c02ee47110f94cb3becefb0'; Summary = 'UF_GUIDE_START_BUTTON passed=9 total=9'; Pass = '^GROUP_INPUT PASS '; Total = 9; Limit = 120000; Args = @() },
-              @{ Name = 'pickup'; Prefix = 'uf-pickup-lifecycle'; File = 'test_pickup_lifecycle.gd'; Hash = 'c41c9bda6cb28ae222fcac9132a0714c2d0edda9'; Summary = 'UF_PICKUP_LIFECYCLE passed=14 total=14'; Pass = '^GROUP_INPUT PASS '; Total = 14; Limit = 180000; Args = @() },
-              @{ Name = 'priority_build'; Prefix = 'uf-real-cooking'; File = 'test_blueprint_priority_window.gd'; Hash = '2798571362a71f378df051281d68c79bff042d07'; Summary = 'UF_BUILD_PRIORITY passed=41 total=41 failed=0'; Pass = '^\[COOK_PLAYER_PASS\] '; Total = 41; Limit = 360000; Args = @('--', '--uf-cooking-priority-build') }
+              @{ Name = 'work'; Prefix = 'uf-work-first-mouse'; File = 'test_work_mouse_priorities.gd'; Hash = '5971d3dec726f5499cec66fcb33c3a80a275b1cd'; Summary = 'UF_WORK_COPY_SOURCE passed=7 total=7'; Pass = '^GROUP_INPUT PASS '; Total = 7; Limit = 120000; Args = @('--', '--uf-work-source-guard') },
+              @{ Name = 'reserve'; Prefix = 'uf-real-cooking'; File = 'test_reserve_feedback_window.gd'; Hash = '1e2f63b1c4620ba2bfba9256b0bffbfd7861ea7e'; Summary = 'UF_RESERVE_FEEDBACK passed=40 total=40 failed=0'; Pass = '^\[COOK_PLAYER_PASS\] '; Total = 40; Limit = 480000; Args = @('--', '--uf-cooking-reserve-feedback') },
+              @{ Name = 'zone_fetch'; Prefix = 'uf-stockpile-zone'; File = 'test_stockpile_stove.gd'; Hash = '214f74ad331394d3f1c9aa9014f22113d8e407c2'; Summary = 'UF_STOCKPILE_STOVE passed=7 total=7'; Pass = '^STOCKPILE_STOVE PASS '; Total = 7; Limit = 160000; Args = @('--', '--blocked-source') }
             )
-            foreach ($probe in $probes) {
+            $seed = @{ Name = 'zone_seed'; File = 'test_stockpile_zone.gd'; Hash = '910bdbe1a7199029d19c6051a486e05ca8a488f8'; Summary = 'UF_STOCKPILE_ZONE passed=11 total=11'; Pass = '^STOCKPILE_ENTRY PASS '; Total = 11; Limit = 200000; Args = @() }
+            foreach ($probe in ($probes + @($seed))) {
               $actual = (& git -C $source rev-parse "HEAD:godot/scripts/dev/$($probe.File)" 2>$null | Out-String).Trim()
               if ($LASTEXITCODE -ne 0 -or $actual -cne $probe.Hash) { throw 'probe mismatch' }
             }
@@ -87,6 +88,12 @@ jobs:
               $import = Invoke-WindowProcess 'import-translation-bootstrap' $importArgs 300000
               if ($import.Code -ne 0 -or @($import.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'failed translation bootstrap import' }
             }
+            function Assert-WindowOutcome($Expected, $Window) {
+              if ($Window.Code -ne 0) { throw 'window probe exit failed' }
+              if (@($Window.Lines | Where-Object { $_ -match $errorPattern -or $_ -match '^(?:(?:GROUP_INPUT|STOCKPILE_STOVE|STOCKPILE_ENTRY) (?:FAIL|SKIP)|\[(?:FAIL|SKIP|COOK_PLAYER_FAILED)\])' }).Count -ne 0) { throw 'window probe reported errors or skipped' }
+              if (@($Window.Lines | Where-Object { $_ -ceq $Expected.Summary }).Count -ne 1 -or
+                  @($Window.Lines | Where-Object { $_ -cmatch $Expected.Pass }).Count -ne $Expected.Total) { throw 'missing exact outcome' }
+            }
             $failedCases = @()
             foreach ($probe in $probes) {
               $stage = $probe.Name
@@ -98,21 +105,29 @@ jobs:
                 $env:UF_CI_ISOLATED_PROFILE = $profile
                 $env:UF_REAL_COOK_ROOT = $profile
                 if (@(Get-ChildItem -Force -LiteralPath $profile).Count -ne 0) { throw 'profile is not empty' }
-                $options = @('--audio-driver', 'Dummy', '--fixed-fps', '60', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', ('res://scripts/dev/' + $probe.File)) + $probe.Args
+                $windowArgs = @('--audio-driver', 'Dummy', '--fixed-fps', '60', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script')
+                if ($probe.Name -eq 'zone_fetch') {
+                  try {
+                    $seedRun = Invoke-WindowProcess $seed.Name ($windowArgs + @('res://scripts/dev/' + $seed.File)) $seed.Limit
+                    Assert-WindowOutcome $seed $seedRun
+                    Write-Output 'UF_WORK_ORDERS_CASE zone_seed=11/11'
+                  } catch {
+                    Write-Output 'UF_WORK_ORDERS_CASE zone_seed=failed'
+                    throw 'zone start save failed'
+                  }
+                }
+                $options = $windowArgs + @('res://scripts/dev/' + $probe.File) + $probe.Args
                 $window = Invoke-WindowProcess $probe.Name $options $probe.Limit
-                if ($window.Code -ne 0) { throw 'window probe exit failed' }
-                if (@($window.Lines | Where-Object { $_ -match $errorPattern -or $_ -match '^(?:GROUP_INPUT (?:FAIL|SKIP)|\[(?:FAIL|SKIP|COOK_PLAYER_FAILED)\])' }).Count -ne 0) { throw 'window probe reported errors or skipped' }
-                if (@($window.Lines | Where-Object { $_ -ceq $probe.Summary }).Count -ne 1 -or
-                    @($window.Lines | Where-Object { $_ -cmatch $probe.Pass }).Count -ne $probe.Total) { throw 'missing exact outcome' }
-                Write-Output ('UF_FIRST_DAY_CASE {0}={1}/{1}' -f $probe.Name, $probe.Total)
+                Assert-WindowOutcome $probe $window
+                Write-Output ('UF_WORK_ORDERS_CASE {0}={1}/{1}' -f $probe.Name, $probe.Total)
               } catch {
                 $failedCases += $probe.Name
-                Write-Output ('UF_FIRST_DAY_CASE {0}=failed' -f $probe.Name)
+                Write-Output ('UF_WORK_ORDERS_CASE {0}=failed' -f $probe.Name)
               }
             }
             if ($failedCases.Count -gt 0) { $stage = 'checks'; throw 'one or more isolated probes failed' }
-            Write-Output 'UF_FIRST_DAY_MOUSE_WINDOWS guide=9/9 pickup=14/14 priority_build=41/41 viewport=900x600 exit=0'
+            Write-Output 'UF_WORK_ORDERS_WINDOWS work=7/7 reserve=40/40 zone_seed=11/11 zone_fetch=7/7 viewport=900x600 exit=0'
           } catch {
-            Write-Output "UF_FIRST_DAY_MOUSE_WINDOWS failed_stage=$stage"
+            Write-Output "UF_WORK_ORDERS_WINDOWS failed_stage=$stage"
             exit 1
           }
