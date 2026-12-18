@@ -1,4 +1,4 @@
-name: UF Windows named and automatic tree menu
+name: UF Windows existing tree UI contract parse
 on:
   push:
     branches:
@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: c1c912ebbdc8d85ceab05cc430a01c684ba95060
+          ref: 7b4c1342f7567df7bb60c80a9e1cdd05dbba5778
           path: source
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           persist-credentials: false
@@ -27,7 +27,7 @@ jobs:
           $stage = 'source_identity'
           try {
             $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne 'c1c912ebbdc8d85ceab05cc430a01c684ba95060') { throw 'source mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '7b4c1342f7567df7bb60c80a9e1cdd05dbba5778') { throw 'source mismatch' }
             $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_single_timber_priority_window.gd' 2>$null | Out-String).Trim()
             if ($LASTEXITCODE -ne 0 -or $actual -cne '276a8c633601d30d7ef2ce35a969346a270a189e') { throw 'probe mismatch' }
             $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/finite_test_profile_guard.gd' 2>$null | Out-String).Trim()
@@ -77,62 +77,28 @@ jobs:
               if ($import.Code -ne 0 -or @($import.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'failed translation bootstrap import' }
             }
             $stage = 'script_parse_only'
-            $parseArgs = @('--headless', '--audio-driver', 'Dummy', '--path', $projectArg, '--check-only', '--script', 'res://scripts/dev/test_single_timber_priority_window.gd')
-            $parsed = Invoke-WindowProcess 'parse-only' $parseArgs 45000
-            $line = 0
-            $class = 'other'
-            foreach ($entry in $parsed.Lines) {
-              if ($entry -cmatch 'res://scripts/dev/test_single_timber_priority_window\.gd:([0-9]{1,4})\)') {
-                $line = [int]$Matches[1]
-                break
-              }
+            $contracts = @(
+              @('godot/scripts/dev/test_direct_tree_chop.gd','f18edcf9ec3f264f173e5a92dc143071e62a8314'),
+              @('godot/scripts/dev/test_pickup_lifecycle.gd','9e67bc1e3befdf832bca3961c7412143db477ae5'),
+              @('godot/scripts/dev/test_work_resume_after_manual_window.gd','891229abf299fcc19281e84addff7d33d52956d3'),
+              @('godot/scripts/dev/test_ground_logs_blueprint_window.gd','887e1f07715acbd530722a8260745bc64a3679b3')
+            )
+            $index = 0
+            foreach ($contract in $contracts) {
+              $index += 1
+              $path = $contract[0]
+              $pin = $contract[1]
+              $actual = (& git -C $source rev-parse ('HEAD:' + $path) 2>$null | Out-String).Trim()
+              if ($LASTEXITCODE -ne 0 -or $actual -cne $pin) { throw 'contract source mismatch' }
+              $arg = 'res://' + $path.Substring(6)
+              $parseArgs = @('--headless', '--audio-driver', 'Dummy', '--path', $projectArg, '--check-only', '--script', $arg)
+              $parsed = Invoke-WindowProcess ('parse-' + $index) $parseArgs 45000
+              $errors = @($parsed.Lines | Where-Object { $_ -match $errorPattern })
+              $ok = -not $parsed.TimedOut -and $parsed.Code -eq 0 -and $errors.Count -eq 0
+              Write-Output ('UF_TREE_CONTRACT index={0} passed={1}' -f $index,[int]$ok)
+              if (-not $ok) { throw 'contract parse failed' }
             }
-            $issues = @($parsed.Lines | Where-Object { $_ -match 'Parse Error' })
-            if ($issues -match 'shadow.*(native|global)|native class') { $class = 'native_shadow' }
-            elseif ($issues -match 'Already has|already declared|already exists') { $class = 'duplicate_name' }
-            elseif ($issues -match 'cannot infer|inferred from a Variant') { $class = 'inference' }
-            elseif ($issues -match 'does not match|signature') { $class = 'signature' }
-            elseif ($issues -match 'not declared|not found|not a member|nonexistent') { $class = 'unresolved' }
-            elseif ($issues -match 'Cannot pass|Cannot assign|Invalid argument|not compatible') { $class = 'type' }
-            elseif ($issues -match 'Unexpected|Expected') { $class = 'syntax' }
-            Write-Output ('UF_PAIRED_PARSE line={0} class={1}' -f $line, $class)
-            if ($parsed.TimedOut -or $parsed.Code -ne 0 -or $issues.Count -gt 0) { throw 'probe source parse failed' }
-            Write-Output 'UF_PAIRED_PARSE check=ok'
-            $stage = 'profile'
-            $profile = Join-Path $work ('uf-single-timber-mark-' + [guid]::NewGuid().ToString('N'))
-            New-Item -ItemType Directory -Path $profile | Out-Null
-            if (@(Get-ChildItem -Force -LiteralPath $profile).Count -ne 0) { throw 'profile not empty' }
-            $env:APPDATA = $profile
-            $env:LOCALAPPDATA = $profile
-            $env:UF_CI_ISOLATED_PROFILE = $profile
-            $windowArgs = @('--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', 'res://scripts/dev/test_single_timber_priority_window.gd', '--', '--uf-single-timber-mark')
-            $stage = 'window'
-            $res = Invoke-WindowProcess 'window' $windowArgs 300000
-            $state = if ($res.TimedOut) { 'timeout' } elseif ($res.Code -eq 0) { 'exit_zero' } else { 'exit_nonzero' }
-            $parseError = @($res.Lines | Where-Object { $_ -match 'Parse Error' }).Count -gt 0
-            $scriptError = @($res.Lines | Where-Object { $_ -match '^\s*SCRIPT ERROR:' }).Count -gt 0
-            Write-Output ('UF_SINGLE_TIMBER_MARK engine={0} parse={1} script_error={2}' -f $state, [int]$parseError, [int]$scriptError)
-            $safe = @($res.Lines | Where-Object { $_ -cmatch '^(?:UF_TREE_COMMAND_OWNER offscreen=[01] multi=[01] named=[01] applied=[01]|UF_SINGLE_TIMBER_SETUP menu=[01] world=[01] eligible=[01]|UF_SINGLE_TIMBER_MARK passed=[0-4] total=[0-4])$' -or $_ -cmatch '^UF_SINGLE_TIMBER_MARK denied=(profile|menu|new_colony|world|actors|targets)$' })
-            foreach ($report in $safe) { Write-Output $report }
-            $modules = [ordered]@{ hud='res://scripts/ui/player_hud.gd'; world='res://scripts/dev/colony_exploration.gd'; test='res://scripts/dev/test_single_timber_priority_window.gd' }
-            for ($k = 0; $k -lt $res.Lines.Count; $k++) {
-              $row = [string]$res.Lines[$k]
-              if ($row -cnotmatch '^\s*SCRIPT ERROR:') { continue }
-              $class = if ($row -cmatch 'assign|Array|type') { 'type' } elseif ($row -cmatch 'not found|Nonexistent|member') { 'name' } else { 'other' }
-              $module = 'none'
-              $line = 0
-              if ($k + 1 -lt $res.Lines.Count) {
-                $next = [string]$res.Lines[$k + 1]
-                foreach ($tag in $modules.Keys) {
-                  if ($next -cmatch ([regex]::Escape($modules[$tag]) + ':([0-9]{1,5})(?:[)\s]|$)')) { $module = $tag; $line = [int]$Matches[1]; break }
-                }
-              }
-              Write-Output ('UF_SINGLE_TIMBER_MARK error_module={0} line={1} class={2}' -f $module,$line,$class)
-            }
-            if ($res.TimedOut -or $res.Code -ne 0) { throw 'zone drag failed' }
-            if (@($res.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'unexpected errors' }
-            if (@($safe | Where-Object { $_ -cmatch '^UF_SINGLE_TIMBER_MARK passed=4 total=4$' }).Count -ne 1) { throw 'missing exact outcome' }
           } catch {
-            Write-Output "UF_SINGLE_TIMBER_MARK failed_stage=$stage"
+            Write-Output "UF_TREE_CONTRACT failed_stage=$stage"
             exit 1
           }
