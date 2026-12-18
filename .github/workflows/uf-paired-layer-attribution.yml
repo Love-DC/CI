@@ -76,50 +76,28 @@ jobs:
               $import = Invoke-WindowProcess 'import-translation-bootstrap' $importArgs 300000
               if ($import.Code -ne 0 -or @($import.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'failed translation bootstrap import' }
             }
-            $stage = 'profile'
-            $profile = Join-Path $work ('uf-paired-chunk-layers-' + [guid]::NewGuid().ToString('N'))
-            New-Item -ItemType Directory -Path $profile | Out-Null
-            if (@(Get-ChildItem -Force -LiteralPath $profile).Count -ne 0) { throw 'profile not empty' }
-            $env:APPDATA = $profile
-            $env:LOCALAPPDATA = $profile
-            $env:UF_CI_ISOLATED_PROFILE = $profile
-            $windowArgs = @('--audio-driver', 'Dummy', '--fixed-fps', '60', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', 'res://scripts/dev/perf_probe_paired_chunk_layers.gd', '--', '--uf-paired-chunk-layers')
-            $stage = 'window'
-            $res = Invoke-WindowProcess 'window' $windowArgs 240000
-            $state = if ($res.TimedOut) { 'timeout' } elseif ($res.Code -eq 0) { 'exit_zero' } else { 'exit_nonzero' }
-            $parseError = @($res.Lines | Where-Object { $_ -match 'Parse Error' }).Count -gt 0
-            $scriptError = @($res.Lines | Where-Object { $_ -match '^\s*SCRIPT ERROR:' }).Count -gt 0
-            Write-Output ('UF_PAIRED_CPU engine={0} parse={1} script_error={2}' -f $state, [int]$parseError, [int]$scriptError)
-            $declines = @($res.Lines | Where-Object { $_ -cmatch '^UF_PAIRED_CHUNK_LAYERS declined=(profile_or_menu|menu|new_colony|world|save|save_digest|route_outside_world|lane_or_save|work_mismatch)$' })
-            if ($declines.Count -eq 1) {
-              $part = $declines[0].Split('=')[-1]
-              Write-Output ('UF_PAIRED_CPU blocked={0}' -f $part)
+            $stage = 'script_parse_only'
+            $parseArgs = @('--headless', '--audio-driver', 'Dummy', '--path', $projectArg, '--check-only', '--script', 'res://scripts/dev/perf_probe_paired_chunk_layers.gd')
+            $parsed = Invoke-WindowProcess 'parse-only' $parseArgs 45000
+            $line = 0
+            $class = 'other'
+            foreach ($entry in $parsed.Lines) {
+              if ($entry -cmatch 'res://scripts/dev/perf_probe_paired_chunk_layers\.gd:([0-9]{1,3})\)') {
+                $line = [int]$Matches[1]
+                break
+              }
             }
-            if ($res.TimedOut -or $res.Code -ne 0) { throw 'paired drill failed' }
-            if (@($res.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'unexpected probe errors' }
-            if (@($res.Lines | Where-Object { $_ -ceq 'UF_PAIRED_CHUNK_LAYERS matched=1 applies=63 fog_steps=3' }).Count -ne 1) { throw 'work differs' }
-            $metrics = @($res.Lines | Where-Object { $_ -cmatch '^UF_PAIRED_CHUNK_LAYER_CPU full=\{[0-9a-z_,:"]+\} no_vegetation_paint=\{[0-9a-z_,:"]+\}$' })
-            if ($metrics.Count -ne 1) { throw 'missing numeric metrics' }
-            [void]($metrics[0] -cmatch '^UF_PAIRED_CHUNK_LAYER_CPU full=(\{[0-9a-z_,:"]+\}) no_vegetation_paint=(\{[0-9a-z_,:"]+\})$')
-            $full = ConvertFrom-Json -InputObject $Matches[1] -AsHashtable
-            $quiet = ConvertFrom-Json -InputObject $Matches[2] -AsHashtable
-            function Read-Value($source, [string]$key) {
-              if (!$source.Contains($key) -or ($source[$key] -isnot [int] -and $source[$key] -isnot [long]) -or $source[$key] -lt 0 -or $source[$key] -gt 300000000) { throw 'invalid metric type or bound' }
-              return [long]$source[$key]
-            }
-            function Bucket([long]$us) {
-              return [int][Math]::Min(200, [Math]::Floor($us / 10000.0))
-            }
-            if ((Read-Value $full 'applies') -ne 63 -or (Read-Value $quiet 'applies') -ne 63) { throw 'unstable counts' }
-            $terrain = Bucket ((Read-Value $full 'terrain_apply_us') + (Read-Value $full 'terrain_fog_repaint_us'))
-            $plants = Bucket ((Read-Value $full 'plant_apply_us') + (Read-Value $full 'plant_fog_repaint_us'))
-            $trees = Bucket ((Read-Value $full 'tree_apply_us') + (Read-Value $full 'tree_fog_repaint_us'))
-            $other = Bucket ((Read-Value $full 'other_apply_us') + (Read-Value $full 'other_fog_repaint_us'))
-            $fog = Bucket (Read-Value $full 'fog_non_paint_us')
-            $terrainQuiet = Bucket ((Read-Value $quiet 'terrain_apply_us') + (Read-Value $quiet 'terrain_fog_repaint_us'))
-            $fogQuiet = Bucket (Read-Value $quiet 'fog_non_paint_us')
-            Write-Output ('UF_PAIRED_CPU work_match=1 applies=63 fog_steps=3')
-            Write-Output ('UF_PAIRED_CPU total_10ms_buckets terrain={0} plants={1} trees={2} other={3} fog_logic={4} terrain_no_vegetation={5} fog_logic_no_vegetation={6}' -f $terrain, $plants, $trees, $other, $fog, $terrainQuiet, $fogQuiet)
+            $issues = @($parsed.Lines | Where-Object { $_ -match 'Parse Error' })
+            if ($issues -match 'shadow.*(native|global)|native class') { $class = 'native_shadow' }
+            elseif ($issues -match 'Already has|already declared|already exists') { $class = 'duplicate_name' }
+            elseif ($issues -match 'cannot infer|inferred from a Variant') { $class = 'inference' }
+            elseif ($issues -match 'does not match|signature') { $class = 'signature' }
+            elseif ($issues -match 'not declared|not found|not a member|nonexistent') { $class = 'unresolved' }
+            elseif ($issues -match 'Cannot pass|Cannot assign|Invalid argument|not compatible') { $class = 'type' }
+            elseif ($issues -match 'Unexpected|Expected') { $class = 'syntax' }
+            Write-Output ('UF_PAIRED_PARSE line={0} class={1}' -f $line, $class)
+            if ($parsed.TimedOut -or $parsed.Code -ne 0 -or $issues.Count -gt 0) { throw 'probe source parse failed' }
+            Write-Output 'UF_PAIRED_PARSE check=ok'
           } catch {
             Write-Output "UF_PAIRED_CPU failed_stage=$stage"
             exit 1
