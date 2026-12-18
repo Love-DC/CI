@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: 8585045999632d998390b23cadcb13376d8ee431
+          ref: b48e6f1fb73a20776ed45c0e773d5c8d068b0192
           path: source
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           persist-credentials: false
@@ -27,9 +27,9 @@ jobs:
           $stage = 'source_identity'
           try {
             $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne '8585045999632d998390b23cadcb13376d8ee431') { throw 'source mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'b48e6f1fb73a20776ed45c0e773d5c8d068b0192') { throw 'source mismatch' }
             $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_farm_seed_pantry_fallback_window.gd' 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne '18fbe442814c5c38c76be5abdee7634d1e8615ba') { throw 'probe mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '0de597216b411eb48fe050175295b290120c689d') { throw 'probe mismatch' }
             $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/finite_test_profile_guard.gd' 2>$null | Out-String).Trim()
             if ($LASTEXITCODE -ne 0 -or $actual -cne 'e6ca46d5845c2e8ce32bb977484e666ededf4e4e') { throw 'guard mismatch' }
             $stage = 'engine_identity'
@@ -93,11 +93,11 @@ jobs:
             }
             $stage = 'new'
             $new = Invoke-WindowProcess 'new' $windowArgs 180000
-            $count = [Math]::Min(4, @($new.Lines | Where-Object { $_ -cmatch '^FARM_SEED_FALLBACK PASS ' }).Count)
+            $count = [Math]::Min(6, @($new.Lines | Where-Object { $_ -cmatch '^FARM_SEED_FALLBACK PASS ' }).Count)
             $state = if ($new.TimedOut) { 'timeout' } elseif ($new.Code -eq 2) { 'exit_two' } elseif ($new.Code -ne 0) { 'exit_nonzero' } else { 'exit_zero' }
-            Write-Output ('UF_FARM_SEED_FALLBACK_PROGRESS passed={0}/4 engine={1}' -f $count, $state)
-            Assert-Window $new 4
-            Write-Output 'UF_FARM_SEED_FALLBACK_WINDOWS new=4/4'
+            Write-Output ('UF_FARM_SEED_FALLBACK_PROGRESS passed={0}/6 engine={1}' -f $count, $state)
+            Assert-Window $new 6
+            Write-Output 'UF_FARM_SEED_FALLBACK_WINDOWS new=6/6'
           } catch {
             Write-Output "UF_FARM_SEED_FALLBACK_WINDOWS failed_stage=$stage"
             exit 1
