@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: a77af1d77bb9cfd4fc64f0f5aafbd1592e2f08c2
+          ref: 478e8ab49da3362d438a5fc628d10e4a52242bbe
           path: source
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           persist-credentials: false
@@ -27,9 +27,9 @@ jobs:
           $stage = 'source_identity'
           try {
             $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne 'a77af1d77bb9cfd4fc64f0f5aafbd1592e2f08c2') { throw 'source mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '478e8ab49da3362d438a5fc628d10e4a52242bbe') { throw 'source mismatch' }
             $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_manual_mineral_intake_window.gd' 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne 'de073664acf3ab5be3dcbd9a3ab844b43945abfb') { throw 'probe mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '0264a16374cc75c370876c0550e0408d2db32e92') { throw 'probe mismatch' }
             $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/finite_test_profile_guard.gd' 2>$null | Out-String).Trim()
             if ($LASTEXITCODE -ne 0 -or $actual -cne 'e6ca46d5845c2e8ce32bb977484e666ededf4e4e') { throw 'guard mismatch' }
             $stage = 'engine_identity'
@@ -97,6 +97,11 @@ jobs:
             $stageGate = @($res.Lines | Where-Object { $_ -cmatch '^MANUAL_MINERAL_INTAKE_PREFLIGHT step=[0-5]$' })
             if ($stageGate.Count -eq 1 -and $stageGate[0] -cmatch '^MANUAL_MINERAL_INTAKE_PREFLIGHT step=([0-5])$') {
               Write-Output ('UF_NATIVE_WINDOW step={0}' -f $Matches[1])
+            }
+            $gates = @($res.Lines | Where-Object { $_ -cmatch '^MANUAL_MINERAL_INTAKE_GATE step=[0-5]$' })
+            foreach ($gateStep in 0..5) {
+              $seen = if ($gates -ccontains ('MANUAL_MINERAL_INTAKE_GATE step={0}' -f $gateStep)) { 1 } else { 0 }
+              Write-Output ('UF_NATIVE_WINDOW preflight_{0}={1}' -f $gateStep,$seen)
             }
             $scriptErrors = [Math]::Min(99, @($res.Lines | Where-Object { $_ -match $errorPattern }).Count)
             $summaries = @($res.Lines | Where-Object { $_ -cmatch '^UF_MANUAL_MINERAL_INTAKE passed=[0-5] total=[0-5]$' })
