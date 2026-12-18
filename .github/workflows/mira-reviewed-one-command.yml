@@ -1,0 +1,54 @@
+name: MIRA reviewed routing example CLI
+on:
+  push:
+    branches:
+      - evidence/mira-reviewed-one-command-147
+permissions:
+  contents: read
+jobs:
+  verify-reviewed-route:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/MIRA
+          ref: 19a95203b81f17ddc097fef0494ffe2446dfc3fc
+          persist-credentials: false
+      - name: Verify source-only developer example
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $stage = 'source'
+          try {
+            if ((git rev-parse HEAD).Trim() -cne '19a95203b81f17ddc097fef0494ffe2446dfc3fc') { throw 'bad revision' }
+            $stage = 'engine'
+            $work = Join-Path $env:RUNNER_TEMP ('mira-route-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $work | Out-Null
+            $zip = Join-Path $work 'godot.zip'
+            Invoke-WebRequest -Uri 'https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip' -OutFile $zip
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953') { throw 'bad engine' }
+            $editor = Join-Path $work 'editor'
+            Expand-Archive -LiteralPath $zip -DestinationPath $editor
+            $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64_console.exe'
+            $stage = 'wrapper'
+            $env:TEMP = Join-Path $work 'temp'
+            $env:TMP = $env:TEMP
+            New-Item -ItemType Directory -Path $env:TEMP | Out-Null
+            $before = (Get-FileHash 'experiments/assembly/components.json').Hash
+            $stdout = Join-Path $work 'wrapper.stdout'
+            $stderr = Join-Path $work 'wrapper.stderr'
+            $proc = Start-Process -FilePath (Get-Command python).Source -PassThru -ArgumentList @('examples/assembly-reviewed-route/run_reviewed_route.py', '--godot', ('"' + $engine + '"')) -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            if (!$proc.WaitForExit(90000)) { try { $proc.Kill($true) } catch {}; throw 'timeout' }
+            $proc.Refresh()
+            $summary = @(Get-Content -LiteralPath $stdout | Where-Object { $_ -cmatch '^MIRA_REVIEWED_ROUTE obstacle=1 invalid=1 safe=1 arrived=1 steps=[1-9][0-9]{0,2}$' })
+            $clean = @(Get-ChildItem -LiteralPath $env:TEMP -Filter 'mira-reviewed-route-*').Count -eq 0
+            $source = $before -ceq (Get-FileHash 'experiments/assembly/components.json').Hash
+            if ($summary.Count -eq 1) { Write-Output $summary[0] }
+            Write-Output ("MIRA_REVIEWED_WRAPPER exit={0} clean={1} source={2}" -f [int]($proc.ExitCode -eq 0), [int]$clean, [int]$source)
+            if ($proc.ExitCode -ne 0 -or !$clean -or !$source -or $summary.Count -ne 1) { throw 'wrapper failed' }
+          } catch {
+            Write-Output "MIRA_REVIEWED_WRAPPER failed_stage=$stage"
+            exit 1
+          }
