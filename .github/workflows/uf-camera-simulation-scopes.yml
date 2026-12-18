@@ -1,0 +1,163 @@
+name: UF Windows paired camera simulation CPU scopes
+on:
+  push:
+    branches:
+      - evidence/uf-camera-simulation-scopes
+permissions:
+  contents: read
+jobs:
+  camera-simulation-scopes:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: 3bbc8ddc8d9dabebcca7f9cef81b81f374362589
+          path: source
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          persist-credentials: false
+      - name: Verify native input evidence privately
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          $project = Join-Path $source 'godot'
+          $stage = 'source_identity'
+          try {
+            $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '3bbc8ddc8d9dabebcca7f9cef81b81f374362589') { throw 'source mismatch' }
+            $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/perf_probe_camera_simulation_scopes.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'a0addc2ed52ef91fdae1f180e7f66b682c46e52c') { throw 'probe mismatch' }
+            $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/finite_test_profile_guard.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'e6ca46d5845c2e8ce32bb977484e666ededf4e4e') { throw 'guard mismatch' }
+            $stage = 'engine_identity'
+            $work = Join-Path $env:RUNNER_TEMP ('uf-native-evidence-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $work | Out-Null
+            $zip = Join-Path $work 'godot-editor.zip'
+            Invoke-WebRequest -Uri 'https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip' -OutFile $zip
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953') {
+              throw 'editor digest mismatch'
+            }
+            $editor = Join-Path $work 'editor'
+            Expand-Archive -LiteralPath $zip -DestinationPath $editor
+            $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64_console.exe'
+            $version = (& $engine --version 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $version -cnotmatch '^4\.7\.2\.stable(?:\.|$)') { throw 'editor version mismatch' }
+          
+            function Invoke-WindowProcess([string]$Label, [string[]]$Options, [int]$LimitMs) {
+              $stdout = Join-Path $work "$Label.stdout"
+              $stderr = Join-Path $work "$Label.stderr"
+              $child = Start-Process -FilePath $engine -ArgumentList $Options -WorkingDirectory $source -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              if (!$child.WaitForExit($LimitMs)) {
+                try { $child.Kill($true) } catch {}
+                return @{ Code = -1; TimedOut = $true; Lines = @(Get-Content -LiteralPath $stdout -ErrorAction SilentlyContinue) + @(Get-Content -LiteralPath $stderr -ErrorAction SilentlyContinue) }
+              }
+              $child.Refresh()
+              return @{ Code = $child.ExitCode; Lines = @(Get-Content -LiteralPath $stdout) + @(Get-Content -LiteralPath $stderr) }
+            }
+          
+            $stage = 'clean_import'
+            $profile = Join-Path $work ('uf-import-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $profile | Out-Null
+            $env:APPDATA = $profile
+            $env:LOCALAPPDATA = $profile
+            $projectArg = '"' + $project + '"'
+            $errorPattern = '^\s*(?:SCRIPT ERROR|ERROR|Parse Error):'
+            $importArgs = @('--headless', '--audio-driver', 'Dummy', '--path', $projectArg, '--editor', '--import')
+            $import = Invoke-WindowProcess 'import-first' $importArgs 300000
+            if ($import.Code -ne 0) { throw 'editor import exit failed' }
+            $errors = @($import.Lines | Where-Object { $_ -match $errorPattern })
+            if ($errors.Count -gt 0) {
+              $translation = 'res://(?:localization/unbroken_frontier|addons/maaacks_game_template/base/translations/menus_translations)\.(?:en|fr|zh_CN|zh_TW)\.translation'
+              $known = "^\s*ERROR: (?:Cannot open file '$translation'|Failed loading resource: $translation)\.$"
+              if (@($errors | Where-Object { $_ -cnotmatch $known }).Count -ne 0) { throw 'unexpected editor import errors' }
+              $import = Invoke-WindowProcess 'import-translation-bootstrap' $importArgs 300000
+              if ($import.Code -ne 0 -or @($import.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'failed translation bootstrap import' }
+            }
+            $stage = 'script_parse_only'
+            $parseArgs = @('--headless', '--audio-driver', 'Dummy', '--path', $projectArg, '--check-only', '--script', 'res://scripts/dev/perf_probe_camera_simulation_scopes.gd')
+            $parsed = Invoke-WindowProcess 'parse-only' $parseArgs 45000
+            $line = 0
+            $class = 'other'
+            foreach ($entry in $parsed.Lines) {
+              if ($entry -cmatch 'res://scripts/dev/perf_probe_camera_simulation_scopes\.gd:([0-9]{1,3})\)') {
+                $line = [int]$Matches[1]
+                break
+              }
+            }
+            $issues = @($parsed.Lines | Where-Object { $_ -match 'Parse Error' })
+            if ($issues -match 'shadow.*(native|global)|native class') { $class = 'native_shadow' }
+            elseif ($issues -match 'Already has|already declared|already exists') { $class = 'duplicate_name' }
+            elseif ($issues -match 'cannot infer|inferred from a Variant') { $class = 'inference' }
+            elseif ($issues -match 'does not match|signature') { $class = 'signature' }
+            elseif ($issues -match 'not declared|not found|not a member|nonexistent') { $class = 'unresolved' }
+            elseif ($issues -match 'Cannot pass|Cannot assign|Invalid argument|not compatible') { $class = 'type' }
+            elseif ($issues -match 'Unexpected|Expected') { $class = 'syntax' }
+            Write-Output ('UF_PAIRED_PARSE line={0} class={1}' -f $line, $class)
+            if ($parsed.TimedOut -or $parsed.Code -ne 0 -or $issues.Count -gt 0) { throw 'probe source parse failed' }
+            Write-Output 'UF_PAIRED_PARSE check=ok'
+            $stage = 'profile'
+            $profile = Join-Path $work ('uf-camera-simulation-scopes-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $profile | Out-Null
+            if (@(Get-ChildItem -Force -LiteralPath $profile).Count -ne 0) { throw 'profile not empty' }
+            $env:APPDATA = $profile
+            $env:LOCALAPPDATA = $profile
+            $env:UF_CI_ISOLATED_PROFILE = $profile
+            $windowArgs = @('--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', 'res://scripts/dev/perf_probe_camera_simulation_scopes.gd', '--', '--uf-camera-simulation-scopes')
+            $stage = 'window'
+            $res = Invoke-WindowProcess 'window' $windowArgs 300000
+            $state = if ($res.TimedOut) { 'timeout' } elseif ($res.Code -eq 0) { 'exit_zero' } else { 'exit_nonzero' }
+            $parseError = @($res.Lines | Where-Object { $_ -match 'Parse Error' }).Count -gt 0
+            $scriptError = @($res.Lines | Where-Object { $_ -match '^\s*SCRIPT ERROR:' }).Count -gt 0
+            Write-Output ('UF_CAMERA_SIM_SCOPES engine={0} parse={1} script_error={2}' -f $state, [int]$parseError, [int]$scriptError)
+            $declines = @($res.Lines | Where-Object { $_ -cmatch '^UF_CAMERA_SIM denied=(profile_or_menu|menu|new_colony|world|actors|initial_state|lane_parity)$' })
+            if ($declines.Count -eq 1) { Write-Output ('UF_CAMERA_SIM_SCOPES blocked={0}' -f $declines[0].Split('=')[-1]) }
+            if ($res.TimedOut -or $res.Code -ne 0) { throw 'paired simulation sampling failed' }
+            if (@($res.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'unexpected probe errors' }
+            if (@($res.Lines | Where-Object { $_ -ceq 'UF_CAMERA_SIM matched=1 lanes=4 frames=96 visible=1 camera=1 streaming=0 roster=1 count_match=1' }).Count -ne 1) { throw 'same-state or internal work counter differs' }
+            $lanes = @($res.Lines | Where-Object { $_ -cmatch '^UF_CAMERA_SIM_LANE \{[0-9a-z_,:"]+\}$' })
+            $scopes = @($res.Lines | Where-Object { $_ -cmatch '^UF_CAMERA_SIM_SCOPE \{[0-9a-z_,:"]+\}$' })
+            if ($lanes.Count -ne 4 -or $scopes.Count -ne 16) { throw 'missing exact records' }
+            $seen = @{}
+            function Safe-Metric($record, [string]$key, [int]$max) {
+              if (!$record.Contains($key) -or ($record[$key] -isnot [int] -and $record[$key] -isnot [long]) -or $record[$key] -lt 0 -or $record[$key] -gt $max) { throw 'invalid metric type or bound' }
+              return [int]$record[$key]
+            }
+            $allowed = '^(a_running|b_paused|c_paused|d_running)$'
+            $counters = @('samples','wall_p95_5ms','wall_p99_5ms','sim_p95_qms','fog_p95_qms','sample_p95_qms','slow','slow_most_unscoped')
+            foreach ($entry in $lanes) {
+              $record = ConvertFrom-Json -AsHashtable -InputObject $entry.Substring('UF_CAMERA_SIM_LANE '.Length)
+              $lane = $record['lane']
+              if ($lane -cnotmatch $allowed -or $seen.ContainsKey($lane)) { throw 'invalid lane' }
+              $seen[$lane] = $true
+              $fields = @()
+              foreach ($key in $counters) {
+                $fields += ('{0}={1}' -f $key, (Safe-Metric $record $key 400))
+              }
+              if ($record['samples'] -ne 96 -or $record['slow'] -gt 96 -or $record['slow_most_unscoped'] -gt $record['slow']) { throw 'unexpected samples' }
+              Write-Output ('UF_CAMERA_SIM_SCOPES lane={0} {1}' -f $lane, ($fields -join ' '))
+            }
+            foreach ($entry in $scopes) {
+              $record = ConvertFrom-Json -AsHashtable -InputObject $entry.Substring('UF_CAMERA_SIM_SCOPE '.Length)
+              $lane = $record['lane']; $scope = $record['scope']
+              if ($lane -cnotmatch $allowed -or $scope -cnotmatch '^(work|plants|animals|frontier)$') { throw 'invalid scope' }
+              $key = $lane + ':' + $scope
+              if ($seen.ContainsKey($key)) { throw 'duplicate scope' }
+              $seen[$key] = $true
+              $events = Safe-Metric $record 'events' 96
+              $units = Safe-Metric $record 'units' 4096
+              $slices = Safe-Metric $record 'slices' 4096
+              $history = Safe-Metric $record 'history' 4096
+              $p95 = Safe-Metric $record 'event_p95_qms' 400
+              $sum = Safe-Metric $record 'sum_5ms' 2000
+              $slow = Safe-Metric $record 'slow_half' 96
+              if (($lane -like '*_paused' -and ($events + $units + $slices + $history + $p95 + $sum + $slow) -ne 0) -or ($lane -like '*_running' -and $events -le 0)) { throw 'pause or work count mismatch' }
+              Write-Output ('UF_CAMERA_SIM_SCOPES lane={0} scope={1} events={2} units={3} slices={4} history={5} event_p95_qms={6} sum_5ms={7} slow_half={8}' -f $lane, $scope, $events, $units, $slices, $history, $p95, $sum, $slow)
+            }
+            Write-Output 'UF_CAMERA_SIM_SCOPES matched=1 lanes=4 frames=96 visible=1 camera=1 streaming=0 roster=1 count_match=1'
+          } catch {
+            Write-Output "UF_CAMERA_SIM_SCOPES failed_stage=$stage"
+            exit 1
+          }
