@@ -1,4 +1,4 @@
-name: UF Windows Space script check-only
+name: UF Windows Space simulation pause and native GUI focus
 on:
   push:
     branches:
@@ -68,50 +68,26 @@ jobs:
             $importArgs = @('--headless', '--audio-driver', 'Dummy', '--path', $projectArg, '--editor', '--import')
             $import = Invoke-WindowProcess 'import-first' $importArgs 300000
             if ($import.Code -ne 0) { throw 'editor import exit failed' }
-            $errors = @($import.Lines | Where-Object { $_ -match $errorPattern })
-            if ($errors.Count -gt 0) {
-              $translation = 'res://(?:localization/unbroken_frontier|addons/maaacks_game_template/base/translations/menus_translations)\.(?:en|fr|zh_CN|zh_TW)\.translation'
-              $known = "^\s*ERROR: (?:Cannot open file '$translation'|Failed loading resource: $translation)\.$"
-              if (@($errors | Where-Object { $_ -cnotmatch $known }).Count -ne 0) { throw 'unexpected editor import errors' }
-              $import = Invoke-WindowProcess 'import-translation-bootstrap' $importArgs 300000
-              if ($import.Code -ne 0 -or @($import.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'failed translation bootstrap import' }
-            }
-            $stage = 'check_only'
-            $modules = [ordered]@{
-              hud = 'res://scripts/ui/player_hud.gd'
-              world = 'res://scripts/dev/colony_exploration.gd'
-              test = 'res://scripts/dev/test_space_simulation_pause.gd'
-            }
-            $diagnostics = 0
-            foreach ($name in $modules.Keys) {
-              $args = @('--headless','--audio-driver','Dummy','--path',$projectArg,'--check-only','--script',$modules[$name])
-              $res = Invoke-WindowProcess ("check-" + $name) $args 35000
-              $issues = @($res.Lines | Where-Object { $_ -match '^\s*(?:SCRIPT ERROR|ERROR|Parse Error):' })
-              $result = if ($res.TimedOut) { 'timeout' } elseif ($res.Code -ne 0 -or $issues.Count -gt 0) { 'bad' } else { 'ok' }
-              Write-Output ('UF_SPACE_PARSE module={0} result={1}' -f $name,$result)
-              if ($result -ne 'ok') { $diagnostics += 1 }
-              for ($issue = 0; $issue -lt $res.Lines.Count; $issue++) {
-                $row = [string]$res.Lines[$issue]
-                if ($row -cnotmatch '^\s*(?:SCRIPT ERROR|Parse Error):') { continue }
-                $cause = if ($row -cmatch 'infer|Variant|type') { 'type' } elseif ($row -cmatch 'not found|Could not find|not declared|identifier|member|preload') { 'name' } elseif ($row -cmatch 'arguments|parameter|signature') { 'arity' } elseif ($row -cmatch 'Expected|Unexpected|syntax') { 'syntax' } elseif ($row -cmatch 'depend|load') { 'dependency' } else { 'other' }
-                $loc = $name
-                $num = 0
-                if ($issue + 1 -lt $res.Lines.Count) {
-                  $next = [string]$res.Lines[$issue + 1]
-                  foreach ($tag in $modules.Keys) {
-                    $pattern = [regex]::Escape($modules[$tag]) + ':([0-9]{1,5})(?:[)\s]|$)'
-                    if ($next -cmatch $pattern) {
-                      $loc = $tag
-                      $num = [int]$Matches[1]
-                      break
-                    }
-                  }
+            $modules = [ordered]@{ hud='res://scripts/ui/player_hud.gd';world='res://scripts/dev/colony_exploration.gd';test='res://scripts/dev/test_space_simulation_pause.gd' }
+            for ($at = 0; $at -lt $res.Lines.Count; $at++) {
+              $row = [string]$res.Lines[$at]
+              if ($row -cnotmatch '^\s*(?:SCRIPT ERROR|Parse Error):') { continue }
+              $cause = if ($row -cmatch 'infer|Variant|type') { 'type' } elseif ($row -cmatch 'not found|Could not find|not declared|identifier|member|preload') { 'name' } elseif ($row -cmatch 'arguments|parameter|signature') { 'arity' } elseif ($row -cmatch 'Expected|Unexpected|syntax') { 'syntax' } elseif ($row -cmatch 'depend|load') { 'dependency' } else { 'other' }
+              $loc = 'dependency'
+              $num = 0
+              if ($at + 1 -lt $res.Lines.Count) {
+                $next = [string]$res.Lines[$at + 1]
+                foreach ($tag in $modules.Keys) {
+                  $pat = [regex]::Escape($modules[$tag]) + ':([0-9]{1,5})(?:[)\s]|$)'
+                  if ($next -cmatch $pat) { $loc = $tag; $num = [int]$Matches[1]; break }
                 }
-                Write-Output ('UF_SPACE_PARSE module={0} category={1} line={2}' -f $loc,$cause,$num)
               }
+              Write-Output ('UF_SPACE_PAUSE module={0} category={1} line={2}' -f $loc,$cause,$num)
             }
-            if ($diagnostics -ne 0) { exit 1 }
+            if ($res.TimedOut -or $res.Code -ne 0) { throw 'zone drag failed' }
+            if (@($res.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'unexpected errors' }
+            if (@($safe | Where-Object { $_ -cmatch '^UF_SPACE_PAUSE passed=8 total=8$' }).Count -ne 1) { throw 'missing exact outcome' }
           } catch {
-            Write-Output "UF_SPACE_PARSE failed_stage=$stage"
+            Write-Output "UF_SPACE_PAUSE failed_stage=$stage"
             exit 1
           }
