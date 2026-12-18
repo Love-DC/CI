@@ -60,16 +60,7 @@ jobs:
             $lines = @(Get-Content -LiteralPath $stdout) + @(Get-Content -LiteralPath $stderr)
             $codeCategory = if ($child.ExitCode -eq 0) { 'exit_zero' } elseif ($child.ExitCode -eq 2) { 'exit_two' } elseif ($child.ExitCode -eq 1) { 'exit_one' } else { 'other_nonzero' }
             Write-Output ('MIRA_REVIEWED_ROUTE_CLI engine=' + $codeCategory)
-            $phases = @($lines | Where-Object { $_ -cmatch '^MIRA_REVIEWED_ROUTE_PHASE (arguments|scene_load|scene_ready|selection|registration|scout_setup)$lines | Where-Object { $_ -cmatch '^MIRA_REVIEWED_ROUTE obstacle=[01] invalid=[01] safe=[01] arrived=[01] steps=[0-9]{1,3}$' })
-            if ($summary.Count -eq 1) { Write-Output $summary[0] }
-            if (@($lines | Where-Object { $_ -match 'Parse Error:' }).Count -gt 0) { Write-Output 'MIRA_REVIEWED_ROUTE_CLI error=parse' }
-            elseif (@($lines | Where-Object { $_ -match '^\s*SCRIPT ERROR:' }).Count -gt 0) { Write-Output 'MIRA_REVIEWED_ROUTE_CLI error=runtime' }
-            if ($child.ExitCode -ne 0 -or $summary.Count -ne 1 -or $summary[0] -cnotmatch '^MIRA_REVIEWED_ROUTE obstacle=1 invalid=1 safe=1 arrived=1 steps=[1-9][0-9]{0,2}$') { throw 'outcome failed' }
-          } catch {
-            Write-Output "MIRA_REVIEWED_ROUTE_CLI failed_stage=$stage"
-            exit 1
-          }
- })
+            $phases = @($lines | Where-Object { $_ -cmatch '^MIRA_REVIEWED_ROUTE_PHASE (arguments|scene_load|scene_ready|selection|registration|scout_setup)$' })
             if ($phases.Count -eq 1) { Write-Output $phases[0] }
             $summary = @($lines | Where-Object { $_ -cmatch '^MIRA_REVIEWED_ROUTE obstacle=[01] invalid=[01] safe=[01] arrived=[01] steps=[0-9]{1,3}$' })
             if ($summary.Count -eq 1) { Write-Output $summary[0] }
