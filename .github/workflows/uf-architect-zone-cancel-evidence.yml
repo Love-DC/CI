@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: daf6522f87c171a10143a5e728764640c297d4b8
+          ref: f83e3c70e57806353cbea583038b4a52d8ccdae8
           path: source
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           persist-credentials: false
@@ -27,9 +27,9 @@ jobs:
           $stage = 'source_identity'
           try {
             $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne 'daf6522f87c171a10143a5e728764640c297d4b8') { throw 'source mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'f83e3c70e57806353cbea583038b4a52d8ccdae8') { throw 'source mismatch' }
             $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_architect_zone_cancel.gd' 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne '4947aab06a73439a6dc072065fd523d8914f713a') { throw 'probe mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '06e1f13792f6f609febf3939b59cd2171bfe52c6') { throw 'probe mismatch' }
             $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/finite_test_profile_guard.gd' 2>$null | Out-String).Trim()
             if ($LASTEXITCODE -ne 0 -or $actual -cne 'e6ca46d5845c2e8ce32bb977484e666ededf4e4e') { throw 'guard mismatch' }
             $stage = 'engine_identity'
@@ -98,7 +98,12 @@ jobs:
             }
             $guard = if ($res.Code -eq 2 -and !$res.TimedOut -and $count -eq 0 -and $attempted -eq 'not_reported' -and $scriptErrors -eq 0) { 'refused' } else { 'not_indicated' }
             Write-Output ('UF_NATIVE_WINDOW attempted={0} error_lines={1} guard={2}' -f $attempted,$scriptErrors,$guard)
+            $witnesses = @($res.Lines | Where-Object { $_ -cmatch '^UF_ARCHITECT_SCROLL_STEPS bits=[01]{6}$' })
+            $witness = 'not_reported'
+            if ($witnesses.Count -eq 1 -and $witnesses[0] -cmatch '^UF_ARCHITECT_SCROLL_STEPS bits=([01]{6})$') { $witness = $Matches[1] }
+            Write-Output ('UF_NATIVE_WINDOW architect_witness={0}' -f $witness)
             if ($res.TimedOut -or $res.Code -ne 0) { throw 'window process failed' }
+            if ($witness -cne '111111') { throw 'missing exact architect witness' }
             if (@($res.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'unexpected probe errors' }
             if (@($res.Lines | Where-Object { $_ -ceq 'UF_ARCHITECT_ZONE_CANCEL passed=5 total=5' }).Count -ne 1) { throw 'missing exact outcome' }
             if (@($res.Lines | Where-Object { $_ -cmatch '^UF_ARCHITECT_ZONE_CANCEL PASS ' }).Count -ne 5) { throw 'wrong assertion count' }
