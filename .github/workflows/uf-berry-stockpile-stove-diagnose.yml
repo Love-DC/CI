@@ -88,48 +88,8 @@ jobs:
             $res = Invoke-WindowProcess 'window' $windowArgs 180000
             $state = if ($res.TimedOut) { 'timeout' } elseif ($res.Code -eq 2) { 'exit_two' } elseif ($res.Code -eq 0) { 'exit_zero' } else { 'exit_nonzero' }
             Write-Output ('UF_NATIVE_WINDOW engine={0}' -f $state)
-            $stoveGate = @($res.Lines | Where-Object { $_ -cmatch '^UF_STOCKPILE_STOVE_GATE hit=[01] actor=[01] stove=[01] source=[01]
-            $count = [Math]::Min(5, @($res.Lines | Where-Object { $_ -cmatch '^BERRY_STOCKPILE_SHORTCUT PASS ' }).Count)
-            Write-Output ('UF_NATIVE_WINDOW progress={0}/5' -f $count)
-            $scriptErrors = [Math]::Min(99, @($res.Lines | Where-Object { $_ -match $errorPattern }).Count)
-            $summaries = @($res.Lines | Where-Object { $_ -cmatch '^UF_BERRY_STOCKPILE_SHORTCUT passed=[0-5] total=[0-5]$' })
-            $attempted = 'not_reported'
-            if ($summaries.Count -eq 1 -and $summaries[0] -cmatch '^UF_BERRY_STOCKPILE_SHORTCUT passed=([0-5]) total=([0-5])$') {
-              if ([int]$Matches[1] -eq $count -and [int]$Matches[2] -ge $count) { $attempted = [string][int]$Matches[2] }
-            }
-            $guard = if ($res.Code -eq 2 -and !$res.TimedOut -and $count -eq 0 -and $attempted -eq 'not_reported' -and $scriptErrors -eq 0) { 'refused' } else { 'not_indicated' }
-            Write-Output ('UF_NATIVE_WINDOW attempted={0} error_lines={1} guard={2}' -f $attempted,$scriptErrors,$guard)
-            if ($res.TimedOut -or $res.Code -ne 0) { throw 'window process failed' }
-            if (@($res.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'unexpected probe errors' }
-            if (@($res.Lines | Where-Object { $_ -ceq 'UF_BERRY_STOCKPILE_SHORTCUT passed=5 total=5' }).Count -ne 1) { throw 'missing exact outcome' }
-            if (@($res.Lines | Where-Object { $_ -cmatch '^BERRY_STOCKPILE_SHORTCUT PASS ' }).Count -ne 5) { throw 'wrong assertion count' }
-            Write-Output 'UF_NATIVE_WINDOW checks=5/5'
-          } catch {
-            Write-Output "UF_NATIVE_WINDOW failed_stage=$stage"
-            exit 1
-          }
- })
-            if ($stoveGate.Count -eq 1 -and $stoveGate[0] -cmatch '^UF_STOCKPILE_STOVE_GATE hit=([01]) actor=([01]) stove=([01]) source=([01])
-            $count = [Math]::Min(5, @($res.Lines | Where-Object { $_ -cmatch '^BERRY_STOCKPILE_SHORTCUT PASS ' }).Count)
-            Write-Output ('UF_NATIVE_WINDOW progress={0}/5' -f $count)
-            $scriptErrors = [Math]::Min(99, @($res.Lines | Where-Object { $_ -match $errorPattern }).Count)
-            $summaries = @($res.Lines | Where-Object { $_ -cmatch '^UF_BERRY_STOCKPILE_SHORTCUT passed=[0-5] total=[0-5]$' })
-            $attempted = 'not_reported'
-            if ($summaries.Count -eq 1 -and $summaries[0] -cmatch '^UF_BERRY_STOCKPILE_SHORTCUT passed=([0-5]) total=([0-5])$') {
-              if ([int]$Matches[1] -eq $count -and [int]$Matches[2] -ge $count) { $attempted = [string][int]$Matches[2] }
-            }
-            $guard = if ($res.Code -eq 2 -and !$res.TimedOut -and $count -eq 0 -and $attempted -eq 'not_reported' -and $scriptErrors -eq 0) { 'refused' } else { 'not_indicated' }
-            Write-Output ('UF_NATIVE_WINDOW attempted={0} error_lines={1} guard={2}' -f $attempted,$scriptErrors,$guard)
-            if ($res.TimedOut -or $res.Code -ne 0) { throw 'window process failed' }
-            if (@($res.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'unexpected probe errors' }
-            if (@($res.Lines | Where-Object { $_ -ceq 'UF_BERRY_STOCKPILE_SHORTCUT passed=5 total=5' }).Count -ne 1) { throw 'missing exact outcome' }
-            if (@($res.Lines | Where-Object { $_ -cmatch '^BERRY_STOCKPILE_SHORTCUT PASS ' }).Count -ne 5) { throw 'wrong assertion count' }
-            Write-Output 'UF_NATIVE_WINDOW checks=5/5'
-          } catch {
-            Write-Output "UF_NATIVE_WINDOW failed_stage=$stage"
-            exit 1
-          }
-) {
+            $stoveGate = @($res.Lines | Where-Object { $_ -cmatch '^UF_STOCKPILE_STOVE_GATE hit=[01] actor=[01] stove=[01] source=[01]$' })
+            if ($stoveGate.Count -eq 1 -and $stoveGate[0] -cmatch '^UF_STOCKPILE_STOVE_GATE hit=([01]) actor=([01]) stove=([01]) source=([01])$') {
               Write-Output ('UF_NATIVE_WINDOW gate_hit={0} gate_actor={1} gate_stove={2} gate_source={3}' -f $Matches[1],$Matches[2],$Matches[3],$Matches[4])
             }
             $count = [Math]::Min(5, @($res.Lines | Where-Object { $_ -cmatch '^BERRY_STOCKPILE_SHORTCUT PASS ' }).Count)
