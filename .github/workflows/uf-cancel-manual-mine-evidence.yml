@@ -98,6 +98,21 @@ jobs:
             }
             $guard = if ($res.Code -eq 2 -and !$res.TimedOut -and $count -eq 0 -and $attempted -eq 'not_reported' -and $scriptErrors -eq 0) { 'refused' } else { 'not_indicated' }
             Write-Output ('UF_NATIVE_WINDOW attempted={0} error_lines={1} guard={2}' -f $attempted,$scriptErrors,$guard)
+            if ($res.Code -ne 0) {
+              $failureKind = 'unclassified'
+              if (@($res.Lines | Where-Object { $_ -match 'Parse Error:' }).Count -gt 0) { $failureKind = 'parser' }
+              if (@($res.Lines | Where-Object { $_ -match 'Cannot infer the type of|inferred from a Variant value' }).Count -gt 0) { $failureKind = 'type_inference' }
+              elseif (@($res.Lines | Where-Object { $_ -match 'Invalid (?:access|call|assignment)|Attempt to call' }).Count -gt 0) { $failureKind = 'runtime_binding' }
+              $location = 'not_reported'
+              foreach ($line in $res.Lines) {
+                if ($line -match 'test_cancel_manual_mine\.gd:(\d{1,3})(?:\D|$)') {
+                  $n = [int]$Matches[1]
+                  $location = if ($n -lt 100) { 'input_helpers' } elseif ($n -lt 149) { 'opening_fixture' } elseif ($n -lt 159) { 'initial_orders' } elseif ($n -lt 172) { 'stale_group' } else { 'fresh_cancel' }
+                  break
+                }
+              }
+              Write-Output ('UF_NATIVE_WINDOW fault={0} probe_section={1}' -f $failureKind,$location)
+            }
             if ($res.TimedOut -or $res.Code -ne 0) { throw 'window process failed' }
             if (@($res.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'unexpected probe errors' }
             if (@($res.Lines | Where-Object { $_ -ceq 'UF_CANCEL_MINE passed=4 total=4' }).Count -ne 1) { throw 'missing exact outcome' }
