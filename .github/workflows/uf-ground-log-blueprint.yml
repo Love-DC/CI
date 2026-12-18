@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: b4e8065727b96c1455ecee35bdbc9efe2815fdf2
+          ref: 9c35b2df8921a4e66b763d9ae0e9db752864c6a2
           path: source
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           persist-credentials: false
@@ -27,9 +27,9 @@ jobs:
           $stage = 'source_identity'
           try {
             $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne 'b4e8065727b96c1455ecee35bdbc9efe2815fdf2') { throw 'source mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '9c35b2df8921a4e66b763d9ae0e9db752864c6a2') { throw 'source mismatch' }
             $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_ground_logs_blueprint_window.gd' 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne '9df1cf655d2b432df1731708832dc8537106ea84') { throw 'probe mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '8d881df51ada2a81cf96f38833545a031003200f') { throw 'probe mismatch' }
             $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/finite_test_profile_guard.gd' 2>$null | Out-String).Trim()
             if ($LASTEXITCODE -ne 0 -or $actual -cne 'e6ca46d5845c2e8ce32bb977484e666ededf4e4e') { throw 'guard mismatch' }
             $stage = 'engine_identity'
@@ -93,6 +93,10 @@ jobs:
             $setup = @($res.Lines | Where-Object { $_ -cmatch '^GROUND_LOG_BLUEPRINT_SETUP menu=[01] world=[01] eligible=[01]$' })
             if ($setup.Count -eq 1 -and $setup[0] -cmatch '^GROUND_LOG_BLUEPRINT_SETUP menu=([01]) world=([01]) eligible=([01])$') {
               Write-Output ('UF_NATIVE_WINDOW setup_menu={0} setup_world={1} setup_eligible={2}' -f $Matches[1], $Matches[2], $Matches[3])
+            }
+            $preflight = @($res.Lines | Where-Object { $_ -cmatch '^GROUND_LOG_BLUEPRINT_PREFLIGHT site=[01] picker=[01] placed=[01]$' })
+            if ($preflight.Count -eq 1 -and $preflight[0] -cmatch '^GROUND_LOG_BLUEPRINT_PREFLIGHT site=([01]) picker=([01]) placed=([01])$') {
+              Write-Output ('UF_NATIVE_WINDOW site_ready={0} build_picker={1} placed={2}' -f $Matches[1], $Matches[2], $Matches[3])
             }
             $scriptErrors = [Math]::Min(99, @($res.Lines | Where-Object { $_ -match $errorPattern }).Count)
             $summaries = @($res.Lines | Where-Object { $_ -cmatch '^UF_GROUND_LOG_BLUEPRINT passed=[0-5] total=[0-5]$' })
