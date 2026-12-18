@@ -1,0 +1,143 @@
+name: UF Windows selected meal lifecycle
+on:
+  push:
+    branches:
+      - evidence/uf-selected-meal-profile-isolation-b87c7b5d
+permissions:
+  contents: read
+jobs:
+  selected-meal-lifecycle:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: b87c7b5d8e94de1fa7c56ff968e5be94928b374f
+          path: source
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          persist-credentials: false
+      - name: Verify native input evidence privately
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          $project = Join-Path $source 'godot'
+          $stage = 'source_identity'
+          try {
+            $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'b87c7b5d8e94de1fa7c56ff968e5be94928b374f') { throw 'source mismatch' }
+            $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_stockpile_stove.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'da27bc711f5c8bbe4efcfd4b19cba7f6e07f09aa') { throw 'probe mismatch' }
+            $controller = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/colony_exploration.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $controller -cne '11fb39818be4df24b1d2da2ecab8cb36c52af21f') { throw 'controller mismatch' }
+            $stage = 'engine_identity'
+            $work = Join-Path $env:RUNNER_TEMP ('uf-native-evidence-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $work | Out-Null
+            $zip = Join-Path $work 'godot-editor.zip'
+            Invoke-WebRequest -Uri 'https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip' -OutFile $zip
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953') {
+              throw 'editor digest mismatch'
+            }
+            $editor = Join-Path $work 'editor'
+            Expand-Archive -LiteralPath $zip -DestinationPath $editor
+            $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64_console.exe'
+            $version = (& $engine --version 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $version -cnotmatch '^4\.7\.2\.stable(?:\.|$)') { throw 'editor version mismatch' }
+          
+            function Invoke-WindowProcess([string]$Label, [string[]]$Options, [int]$LimitMs) {
+              $stdout = Join-Path $work "$Label.stdout"
+              $stderr = Join-Path $work "$Label.stderr"
+              $child = Start-Process -FilePath $engine -ArgumentList $Options -WorkingDirectory $source -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              if (!$child.WaitForExit($LimitMs)) {
+                try { $child.Kill($true) } catch {}
+                return @{ Code = -1; TimedOut = $true; Lines = @(Get-Content -LiteralPath $stdout -ErrorAction SilentlyContinue) + @(Get-Content -LiteralPath $stderr -ErrorAction SilentlyContinue) }
+              }
+              $child.Refresh()
+              return @{ Code = $child.ExitCode; Lines = @(Get-Content -LiteralPath $stdout) + @(Get-Content -LiteralPath $stderr) }
+            }
+          
+            $stage = 'clean_import'
+            $profile = Join-Path $work ('uf-import-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $profile | Out-Null
+            $env:APPDATA = $profile
+            $env:LOCALAPPDATA = $profile
+            $projectArg = '"' + $project + '"'
+            $errorPattern = '^\s*(?:SCRIPT ERROR|ERROR|Parse Error):'
+            $importArgs = @('--headless', '--audio-driver', 'Dummy', '--path', $projectArg, '--editor', '--import')
+            $import = Invoke-WindowProcess 'import-first' $importArgs 300000
+            if ($import.Code -ne 0) { throw 'editor import exit failed' }
+            $errors = @($import.Lines | Where-Object { $_ -match $errorPattern })
+            if ($errors.Count -gt 0) {
+              $translation = 'res://(?:localization/unbroken_frontier|addons/maaacks_game_template/base/translations/menus_translations)\.(?:en|fr|zh_CN|zh_TW)\.translation'
+              $known = "^\s*ERROR: (?:Cannot open file '$translation'|Failed loading resource: $translation)\.$"
+              if (@($errors | Where-Object { $_ -cnotmatch $known }).Count -ne 0) { throw 'unexpected editor import errors' }
+              $import = Invoke-WindowProcess 'import-translation-bootstrap' $importArgs 300000
+              if ($import.Code -ne 0 -or @($import.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'failed translation bootstrap import' }
+            }
+            $stage = 'parse_only'
+            $profile = Join-Path $work ('uf-selected-meal-parse-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $profile | Out-Null
+            $env:APPDATA = $profile
+            $env:LOCALAPPDATA = $profile
+            $targets = [ordered]@{
+              probe = 'res://scripts/dev/test_stockpile_stove.gd'
+              controller = 'res://scripts/dev/colony_exploration.gd'
+            }
+            $failed = $false
+            foreach ($target in $targets.Keys) {
+              $opts = @('--headless', '--audio-driver', 'Dummy', '--path', $projectArg, '--check-only', '--script', $targets[$target])
+              $result = Invoke-WindowProcess ("parse-" + $target) $opts 90000
+              $locations = @($result.Lines | Where-Object { $_ -cmatch '^\s*at: GDScript::reload \(res://[^)\r\n]+\.gd:[1-9][0-9]{0,5}\)\s*$' })
+              $kind = if ($result.TimedOut) { 'timeout' } elseif (@($result.Lines | Where-Object { $_ -match '^\s*(?:SCRIPT ERROR:\s*Parse Error|Parse Error):' }).Count -gt 0) { 'parse' } elseif ($result.Code -ne 0 -or @($result.Lines | Where-Object { $_ -match $errorPattern }).Count -gt 0) { 'other' } else { 'ok' }
+              if ($kind -ne 'ok') { $failed = $true }
+              $component = 'none'
+              $line = 0
+              if ($kind -eq 'parse' -and $locations.Count -gt 0) {
+                $match = [regex]::Match($locations[0], '^\s*at: GDScript::reload \((res://[^)\r\n]+\.gd):([1-9][0-9]{0,5})\)\s*$')
+                if ($match.Success) {
+                  $path = $match.Groups[1].Value
+                  $component = if ($path -ceq $targets.probe) { 'probe' } elseif ($path -ceq $targets.controller) { 'controller' } else { 'dependency' }
+                  $line = [Math]::Min(20000, [int]$match.Groups[2].Value)
+                }
+              }
+              Write-Output ('UF_SELECTED_MEAL_PARSE target={0} status={1} component={2} line={3}' -f $target, $kind, $component, $line)
+            }
+            if ($failed) { throw 'check-only failed' }
+            $stage = 'profile'
+            $profile = Join-Path $work ('uf-selected-meal-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $profile | Out-Null
+            if (@(Get-ChildItem -Force -LiteralPath $profile).Count -ne 0) { throw 'profile not empty' }
+            $env:APPDATA = $profile
+            $env:LOCALAPPDATA = $profile
+            $env:UF_CI_ISOLATED_PROFILE = $profile
+            $windowArgs = @('--audio-driver', 'Dummy', '--fixed-fps', '60', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', 'res://scripts/dev/test_stockpile_stove.gd', '--', '--selected-meal-lifecycle')
+            function Assert-Window($Result, [int]$Expected) {
+              if ($Result.TimedOut -or $Result.Code -ne 0) { throw 'window process failed' }
+              if (@($Result.Lines | Where-Object { $_ -match $errorPattern -or $_ -match '^(?:ERROR|SCRIPT ERROR|Parse Error):' }).Count -ne 0) { throw 'window probe reported errors or skipped' }
+              $summary = ('UF_STOCKPILE_STOVE passed={0} total={0}' -f $Expected)
+              if (@($Result.Lines | Where-Object { $_ -ceq $summary }).Count -ne 1 -or
+                  @($Result.Lines | Where-Object { $_ -cmatch '^STOCKPILE_STOVE PASS ' }).Count -ne $Expected) { throw 'missing exact outcome' }
+            }
+            $stage = 'new'
+            $new = Invoke-WindowProcess 'new' $windowArgs 180000
+            $count = [Math]::Min(17, @($new.Lines | Where-Object { $_ -cmatch '^STOCKPILE_STOVE PASS ' }).Count)
+            $state = if ($new.TimedOut) { 'timeout' } elseif ($new.Code -eq 2) { 'exit_two' } elseif ($new.Code -ne 0) { 'exit_nonzero' } else { 'exit_zero' }
+            Write-Output ('UF_SELECTED_MEAL_LIFECYCLE_PROGRESS passed={0}/17 engine={1}' -f $count, $state)
+            $signals = @('initial_started', 'loaded_menu', 'clicked_colonies', 'clicked_create', 'game_bound')
+            $furthest = 'none'
+            foreach ($signal in $signals) {
+              if ($new.Lines -ccontains ('UF_MEAL_BOOT ' + $signal)) { $furthest = $signal }
+            }
+            $kind = if (@($new.Lines | Where-Object { $_ -match '^\s*(?:SCRIPT ERROR:\s*Parse Error|Parse Error):' }).Count -gt 0) { 'parse' } elseif (@($new.Lines | Where-Object { $_ -match '^\s*SCRIPT ERROR:' }).Count -gt 0) { 'script' } elseif (@($new.Lines | Where-Object { $_ -match '^\s*ERROR:' }).Count -gt 0) { 'engine' } else { 'none' }
+            Write-Output ('UF_SELECTED_MEAL_BOOT furthest={0} error_kind={1}' -f $furthest, $kind)
+            if ($new.Lines -cnotcontains 'UF_MEAL_BOOT initial_started') { throw 'missing initial stage' }
+            $accepted = '^(?:UF_MEAL_SOURCE ripe=[01] zone=[01] reachable=[01] marked=[01]|UF_MEAL_LIFECYCLE (?:start=[01]|fetched=[01]|interrupted=[01]|retry=[01] output=[01]|reloaded=[01])|UF_MEAL_ASSERT failed_index=(?:[1-9]|1[0-7])|UF_MEAL_RELOAD actor_pending=[01] output_visible=[01])$'
+            foreach ($signal in @($new.Lines | Where-Object { $_ -cmatch $accepted } | Sort-Object -Unique)) { Write-Output $signal }
+            Assert-Window $new 17
+            Write-Output 'UF_SELECTED_MEAL_LIFECYCLE_WINDOWS new=17/17'
+          } catch {
+            Write-Output "UF_SELECTED_MEAL_LIFECYCLE_WINDOWS failed_stage=$stage"
+            exit 1
+          }
