@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: 96ae594bcd7f678c005c06bb27a13c8104623aaf
+          ref: 6eeb5ea78dd8d16031ab5e4f6b8f26221286477d
           path: source
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           persist-credentials: false
@@ -27,9 +27,9 @@ jobs:
           $stage = 'source_identity'
           try {
             $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne '96ae594bcd7f678c005c06bb27a13c8104623aaf') { throw 'source mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '6eeb5ea78dd8d16031ab5e4f6b8f26221286477d') { throw 'source mismatch' }
             $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/perf_probe_paired_chunk_layers.gd' 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne '62ae2db14635849a35054e4c9fa34c2208b98341') { throw 'probe mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'b65bacf5766a9d5a601e646f7bf891cd8578a8d2') { throw 'probe mismatch' }
             $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/finite_test_profile_guard.gd' 2>$null | Out-String).Trim()
             if ($LASTEXITCODE -ne 0 -or $actual -cne 'e6ca46d5845c2e8ce32bb977484e666ededf4e4e') { throw 'guard mismatch' }
             $stage = 'engine_identity'
@@ -98,6 +98,50 @@ jobs:
             Write-Output ('UF_PAIRED_PARSE line={0} class={1}' -f $line, $class)
             if ($parsed.TimedOut -or $parsed.Code -ne 0 -or $issues.Count -gt 0) { throw 'probe source parse failed' }
             Write-Output 'UF_PAIRED_PARSE check=ok'
+            $stage = 'profile'
+            $profile = Join-Path $work ('uf-paired-chunk-layers-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $profile | Out-Null
+            if (@(Get-ChildItem -Force -LiteralPath $profile).Count -ne 0) { throw 'profile not empty' }
+            $env:APPDATA = $profile
+            $env:LOCALAPPDATA = $profile
+            $env:UF_CI_ISOLATED_PROFILE = $profile
+            $windowArgs = @('--audio-driver', 'Dummy', '--fixed-fps', '60', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', 'res://scripts/dev/perf_probe_paired_chunk_layers.gd', '--', '--uf-paired-chunk-layers')
+            $stage = 'window'
+            $res = Invoke-WindowProcess 'window' $windowArgs 240000
+            $state = if ($res.TimedOut) { 'timeout' } elseif ($res.Code -eq 0) { 'exit_zero' } else { 'exit_nonzero' }
+            $parseError = @($res.Lines | Where-Object { $_ -match 'Parse Error' }).Count -gt 0
+            $scriptError = @($res.Lines | Where-Object { $_ -match '^\s*SCRIPT ERROR:' }).Count -gt 0
+            Write-Output ('UF_PAIRED_CPU engine={0} parse={1} script_error={2}' -f $state, [int]$parseError, [int]$scriptError)
+            $declines = @($res.Lines | Where-Object { $_ -cmatch '^UF_PAIRED_CHUNK_LAYERS declined=(profile_or_menu|menu|new_colony|world|save|save_digest|route_outside_world|lane_or_save|work_mismatch)$' })
+            if ($declines.Count -eq 1) {
+              $part = $declines[0].Split('=')[-1]
+              Write-Output ('UF_PAIRED_CPU blocked={0}' -f $part)
+            }
+            if ($res.TimedOut -or $res.Code -ne 0) { throw 'paired drill failed' }
+            if (@($res.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'unexpected probe errors' }
+            if (@($res.Lines | Where-Object { $_ -ceq 'UF_PAIRED_CHUNK_LAYERS matched=1 applies=63 fog_steps=3' }).Count -ne 1) { throw 'work differs' }
+            $metrics = @($res.Lines | Where-Object { $_ -cmatch '^UF_PAIRED_CHUNK_LAYER_CPU full=\{[0-9a-z_,:"]+\} no_vegetation_paint=\{[0-9a-z_,:"]+\}$' })
+            if ($metrics.Count -ne 1) { throw 'missing numeric metrics' }
+            [void]($metrics[0] -cmatch '^UF_PAIRED_CHUNK_LAYER_CPU full=(\{[0-9a-z_,:"]+\}) no_vegetation_paint=(\{[0-9a-z_,:"]+\})$')
+            $full = ConvertFrom-Json -InputObject $Matches[1] -AsHashtable
+            $quiet = ConvertFrom-Json -InputObject $Matches[2] -AsHashtable
+            function Read-Value($source, [string]$key) {
+              if (!$source.Contains($key) -or ($source[$key] -isnot [int] -and $source[$key] -isnot [long]) -or $source[$key] -lt 0 -or $source[$key] -gt 300000000) { throw 'invalid metric type or bound' }
+              return [long]$source[$key]
+            }
+            function Bucket([long]$us) {
+              return [int][Math]::Min(200, [Math]::Floor($us / 10000.0))
+            }
+            if ((Read-Value $full 'applies') -ne 63 -or (Read-Value $quiet 'applies') -ne 63) { throw 'unstable counts' }
+            $terrain = Bucket ((Read-Value $full 'terrain_apply_us') + (Read-Value $full 'terrain_fog_repaint_us'))
+            $plants = Bucket ((Read-Value $full 'plant_apply_us') + (Read-Value $full 'plant_fog_repaint_us'))
+            $trees = Bucket ((Read-Value $full 'tree_apply_us') + (Read-Value $full 'tree_fog_repaint_us'))
+            $other = Bucket ((Read-Value $full 'other_apply_us') + (Read-Value $full 'other_fog_repaint_us'))
+            $fog = Bucket (Read-Value $full 'fog_non_paint_us')
+            $terrainQuiet = Bucket ((Read-Value $quiet 'terrain_apply_us') + (Read-Value $quiet 'terrain_fog_repaint_us'))
+            $fogQuiet = Bucket (Read-Value $quiet 'fog_non_paint_us')
+            Write-Output ('UF_PAIRED_CPU work_match=1 applies=63 fog_steps=3')
+            Write-Output ('UF_PAIRED_CPU total_10ms_buckets terrain={0} plants={1} trees={2} other={3} fog_logic={4} terrain_no_vegetation={5} fog_logic_no_vegetation={6}' -f $terrain, $plants, $trees, $other, $fog, $terrainQuiet, $fogQuiet)
           } catch {
             Write-Output "UF_PAIRED_CPU failed_stage=$stage"
             exit 1
