@@ -1,4 +1,4 @@
-name: UF Windows matched actual fauna slice internals
+name: UF Windows direct HUD focus and paused controls
 on:
   push:
     branches:
@@ -116,12 +116,7 @@ jobs:
             foreach ($report in $safe) { Write-Output $report }
             if ($res.TimedOut -or $res.Code -ne 0) { throw 'zone drag failed' }
             if (@($res.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'unexpected errors' }
-            if (@($safe | Where-Object { $_ -cmatch '^UF_HUD_CENTER space=[01] passed=8 total=8) { throw 'missing exact redraw and placement outcome' }
-          } catch {
-            Write-Output "UF_HUD_CENTER failed_stage=$stage"
-            exit 1
-          }
- }).Count -ne 1) { throw 'missing exact redraw and placement outcome' }
+            if (@($safe | Where-Object { $_ -cmatch '^UF_HUD_CENTER space=[01] passed=8 total=8$' }).Count -ne 1) { throw 'missing exact outcome' }
           } catch {
             Write-Output "UF_HUD_CENTER failed_stage=$stage"
             exit 1
