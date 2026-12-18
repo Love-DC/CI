@@ -90,6 +90,14 @@ jobs:
             Write-Output ('UF_NATIVE_WINDOW engine={0}' -f $state)
             $count = [Math]::Min(5, @($res.Lines | Where-Object { $_ -cmatch '^UF_ARCHITECT_ZONE_CANCEL PASS ' }).Count)
             Write-Output ('UF_NATIVE_WINDOW progress={0}/5' -f $count)
+            $scriptErrors = [Math]::Min(99, @($res.Lines | Where-Object { $_ -match $errorPattern }).Count)
+            $summaries = @($res.Lines | Where-Object { $_ -cmatch '^UF_ARCHITECT_ZONE_CANCEL passed=[0-5] total=[0-5]$' })
+            $attempted = 'not_reported'
+            if ($summaries.Count -eq 1 -and $summaries[0] -cmatch '^UF_ARCHITECT_ZONE_CANCEL passed=([0-5]) total=([0-5])$') {
+              if ([int]$Matches[1] -eq $count -and [int]$Matches[2] -ge $count) { $attempted = [string][int]$Matches[2] }
+            }
+            $guard = if ($res.Code -eq 2 -and !$res.TimedOut -and $count -eq 0 -and $attempted -eq 'not_reported' -and $scriptErrors -eq 0) { 'refused' } else { 'not_indicated' }
+            Write-Output ('UF_NATIVE_WINDOW attempted={0} error_lines={1} guard={2}' -f $attempted,$scriptErrors,$guard)
             if ($res.TimedOut -or $res.Code -ne 0) { throw 'window process failed' }
             if (@($res.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'unexpected probe errors' }
             if (@($res.Lines | Where-Object { $_ -ceq 'UF_ARCHITECT_ZONE_CANCEL passed=5 total=5' }).Count -ne 1) { throw 'missing exact outcome' }
