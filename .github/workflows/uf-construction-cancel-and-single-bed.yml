@@ -101,7 +101,8 @@ jobs:
           } catch {
             Write-Output "UF_CANCEL_NAMED_BUILD_WINDOWS failed_stage=$stage"
             exit 1
-          }  single-bed-selection:
+          }
+  single-bed-selection:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
