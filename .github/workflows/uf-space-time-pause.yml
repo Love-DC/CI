@@ -68,6 +68,54 @@ jobs:
             $importArgs = @('--headless', '--audio-driver', 'Dummy', '--path', $projectArg, '--editor', '--import')
             $import = Invoke-WindowProcess 'import-first' $importArgs 300000
             if ($import.Code -ne 0) { throw 'editor import exit failed' }
+            $errors = @($import.Lines | Where-Object { $_ -match $errorPattern })
+            if ($errors.Count -gt 0) {
+              $translation = 'res://(?:localization/unbroken_frontier|addons/maaacks_game_template/base/translations/menus_translations)\.(?:en|fr|zh_CN|zh_TW)\.translation'
+              $known = "^\s*ERROR: (?:Cannot open file '$translation'|Failed loading resource: $translation)\.$"
+              if (@($errors | Where-Object { $_ -cnotmatch $known }).Count -ne 0) { throw 'unexpected editor import errors' }
+              $import = Invoke-WindowProcess 'import-translation-bootstrap' $importArgs 300000
+              if ($import.Code -ne 0 -or @($import.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'failed translation bootstrap import' }
+            }
+            $stage = 'script_parse_only'
+            $parseArgs = @('--headless', '--audio-driver', 'Dummy', '--path', $projectArg, '--check-only', '--script', 'res://scripts/dev/test_space_simulation_pause.gd')
+            $parsed = Invoke-WindowProcess 'parse-only' $parseArgs 45000
+            $line = 0
+            $class = 'other'
+            foreach ($entry in $parsed.Lines) {
+              if ($entry -cmatch 'res://scripts/dev/perf_probe_camera_simulation_scopes\.gd:([0-9]{1,3})\)') {
+                $line = [int]$Matches[1]
+                break
+              }
+            }
+            $issues = @($parsed.Lines | Where-Object { $_ -match 'Parse Error' })
+            if ($issues -match 'shadow.*(native|global)|native class') { $class = 'native_shadow' }
+            elseif ($issues -match 'Already has|already declared|already exists') { $class = 'duplicate_name' }
+            elseif ($issues -match 'cannot infer|inferred from a Variant') { $class = 'inference' }
+            elseif ($issues -match 'does not match|signature') { $class = 'signature' }
+            elseif ($issues -match 'not declared|not found|not a member|nonexistent') { $class = 'unresolved' }
+            elseif ($issues -match 'Cannot pass|Cannot assign|Invalid argument|not compatible') { $class = 'type' }
+            elseif ($issues -match 'Unexpected|Expected') { $class = 'syntax' }
+            Write-Output ('UF_PAIRED_PARSE line={0} class={1}' -f $line, $class)
+            if ($parsed.TimedOut -or $parsed.Code -ne 0 -or $issues.Count -gt 0) { throw 'probe source parse failed' }
+            Write-Output 'UF_PAIRED_PARSE check=ok'
+            $stage = 'profile'
+            $profile = Join-Path $work ('uf-space-time-pause-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $profile | Out-Null
+            if (@(Get-ChildItem -Force -LiteralPath $profile).Count -ne 0) { throw 'profile not empty' }
+            $env:APPDATA = $profile
+            $env:LOCALAPPDATA = $profile
+            $env:UF_CI_ISOLATED_PROFILE = $profile
+            $windowArgs = @('--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', 'res://scripts/dev/test_space_simulation_pause.gd', '--', '--uf-space-time-pause')
+            $stage = 'window'
+            $res = Invoke-WindowProcess 'window' $windowArgs 300000
+            $state = if ($res.TimedOut) { 'timeout' } elseif ($res.Code -eq 0) { 'exit_zero' } else { 'exit_nonzero' }
+            $parseError = @($res.Lines | Where-Object { $_ -match 'Parse Error' }).Count -gt 0
+            $scriptError = @($res.Lines | Where-Object { $_ -match '^\s*SCRIPT ERROR:' }).Count -gt 0
+            Write-Output ('UF_SPACE_PAUSE engine={0} parse={1} script_error={2}' -f $state, [int]$parseError, [int]$scriptError)
+            $safe = @($res.Lines | Where-Object { $_ -cmatch '^(?:UF_SPACE_PAUSE_GATE gate=[1-8] passed=[01]|UF_SPACE_PAUSE passed=[0-8] total=[0-8])$' -or $_ -cmatch '^UF_SPACE_PAUSE denied=(profile|menu|new_colony|world|controls)$' })
+            foreach ($report in $safe) { Write-Output $report }
+            $stall = @($res.Lines | Where-Object { $_ -cmatch '^UF_SPACE_PAUSE stalled_after=[0-8]$' })
+            foreach ($marker in $stall) { Write-Output $marker }
             $modules = [ordered]@{ hud='res://scripts/ui/player_hud.gd';world='res://scripts/dev/colony_exploration.gd';test='res://scripts/dev/test_space_simulation_pause.gd' }
             for ($at = 0; $at -lt $res.Lines.Count; $at++) {
               $row = [string]$res.Lines[$at]
