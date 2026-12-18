@@ -1,0 +1,105 @@
+name: UF Windows item-hit planting parser only
+on:
+  push:
+    branches:
+      - evidence/uf-plant-under-loose-item-check-only
+permissions:
+  contents: read
+jobs:
+  carry-berry-harvest:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: f81f622df5194f66408e272a1e10a4d7d39011a6
+          path: source
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          persist-credentials: false
+      - name: Verify native input evidence privately
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          $project = Join-Path $source 'godot'
+          $stage = 'source_identity'
+          try {
+            $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'f81f622df5194f66408e272a1e10a4d7d39011a6') { throw 'source mismatch' }
+            $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_plant_under_loose_item_window.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '968c3f3478c214cb94a86aac15ff51d4d8c2b6c2') { throw 'probe mismatch' }
+            $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/finite_test_profile_guard.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'e6ca46d5845c2e8ce32bb977484e666ededf4e4e') { throw 'guard mismatch' }
+            $stage = 'engine_identity'
+            $work = Join-Path $env:RUNNER_TEMP ('uf-native-evidence-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $work | Out-Null
+            $zip = Join-Path $work 'godot-editor.zip'
+            Invoke-WebRequest -Uri 'https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip' -OutFile $zip
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953') {
+              throw 'editor digest mismatch'
+            }
+            $editor = Join-Path $work 'editor'
+            Expand-Archive -LiteralPath $zip -DestinationPath $editor
+            $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64_console.exe'
+            $version = (& $engine --version 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $version -cnotmatch '^4\.7\.2\.stable(?:\.|$)') { throw 'editor version mismatch' }
+          
+            function Invoke-WindowProcess([string]$Label, [string[]]$Options, [int]$LimitMs) {
+              $stdout = Join-Path $work "$Label.stdout"
+              $stderr = Join-Path $work "$Label.stderr"
+              $child = Start-Process -FilePath $engine -ArgumentList $Options -WorkingDirectory $source -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              if (!$child.WaitForExit($LimitMs)) {
+                try { $child.Kill($true) } catch {}
+                return @{ Code = -1; TimedOut = $true; Lines = @(Get-Content -LiteralPath $stdout -ErrorAction SilentlyContinue) + @(Get-Content -LiteralPath $stderr -ErrorAction SilentlyContinue) }
+              }
+              $child.Refresh()
+              return @{ Code = $child.ExitCode; Lines = @(Get-Content -LiteralPath $stdout) + @(Get-Content -LiteralPath $stderr) }
+            }
+          
+            $stage = 'clean_import'
+            $profile = Join-Path $work ('uf-import-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $profile | Out-Null
+            $env:APPDATA = $profile
+            $env:LOCALAPPDATA = $profile
+            $projectArg = '"' + $project + '"'
+            $errorPattern = '^\s*(?:SCRIPT ERROR|ERROR|Parse Error):'
+            $importArgs = @('--headless', '--audio-driver', 'Dummy', '--path', $projectArg, '--editor', '--import')
+            $import = Invoke-WindowProcess 'import-first' $importArgs 300000
+            if ($import.Code -ne 0) { throw 'editor import exit failed' }
+            $errors = @($import.Lines | Where-Object { $_ -match $errorPattern })
+            if ($errors.Count -gt 0) {
+              $translation = 'res://(?:localization/unbroken_frontier|addons/maaacks_game_template/base/translations/menus_translations)\.(?:en|fr|zh_CN|zh_TW)\.translation'
+              $known = "^\s*ERROR: (?:Cannot open file '$translation'|Failed loading resource: $translation)\.$"
+              if (@($errors | Where-Object { $_ -cnotmatch $known }).Count -ne 0) { throw 'unexpected editor import errors' }
+              $import = Invoke-WindowProcess 'import-translation-bootstrap' $importArgs 300000
+              if ($import.Code -ne 0 -or @($import.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'failed translation bootstrap import' }
+            }
+            $stage = 'profile'
+            $profile = Join-Path $work ('uf-plant-under-loose-item-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $profile | Out-Null
+            if (@(Get-ChildItem -Force -LiteralPath $profile).Count -ne 0) { throw 'profile not empty' }
+            $env:APPDATA = $profile
+            $env:LOCALAPPDATA = $profile
+            $env:UF_CI_ISOLATED_PROFILE = $profile
+            $stage = 'check-only'
+            $arguments = @('--headless', '--check-only', '--path', $projectArg, '--script', 'res://scripts/dev/test_plant_under_loose_item_window.gd')
+            $productArgs = @('--headless', '--check-only', '--path', $projectArg, '--script', 'res://scripts/dev/colony_exploration.gd')
+            $modelParse = Invoke-WindowProcess 'check-controller' $productArgs 60000
+            $r = Invoke-WindowProcess 'check-probe' $arguments 60000
+            $allLines = @($modelParse.Lines) + @($r.Lines)
+            $errors = @($allLines | Where-Object { $_ -match $errorPattern })
+            Write-Output ('UF_PARSE_ONLY controller_ok={0} probe_ok={1}' -f [int]($modelParse.Code -eq 0 -and !$modelParse.TimedOut),[int]($r.Code -eq 0 -and !$r.TimedOut))
+            $kind = if (@($errors | Where-Object { $_ -match 'Cannot infer the type' }).Count -gt 0) { 'type_inference' } elseif (@($errors | Where-Object { $_ -match 'Identifier.*not declared' }).Count -gt 0) { 'unknown_identifier' } elseif (@($errors | Where-Object { $_ -match 'Too (many|few) arguments|Cannot pass a value|Invalid argument' }).Count -gt 0) { 'argument_signature' } elseif (@($errors | Where-Object { $_ -match 'Cannot find member|not found in base' }).Count -gt 0) { 'unknown_member' } elseif (@($errors | Where-Object { $_ -match 'Parse Error:' }).Count -gt 0) { 'other_parse' } elseif ($errors.Count -gt 0) { 'nonparse' } else { 'none' }
+            $file = 'not_reported'
+            $lineNum = 'not_reported'
+            foreach ($line in $allLines) {
+              if ($line -cmatch 'res://scripts/(?:dev|world)/(test_plant_under_loose_item_window|colony_exploration|chunk_streamer)\.gd:([1-9][0-9]{0,4})(?:\s|\)|$)') { $file = [string]$Matches[1]; $lineNum = [int]$Matches[2]; break }
+            }
+            Write-Output ('UF_PARSE_ONLY status={0} category={1} script={2} line={3}' -f $(if ($r.Code -eq 0 -and !$r.TimedOut) { 'success' } else { 'failure' }),$kind,$file,$lineNum)
+            if ($modelParse.Code -ne 0 -or $modelParse.TimedOut -or $r.Code -ne 0 -or $r.TimedOut -or $errors.Count -gt 0) { throw 'exact parser blocked' }
+          } catch {
+            Write-Output "UF_NATIVE_WINDOW failed_stage=$stage"
+            exit 1
+          }
