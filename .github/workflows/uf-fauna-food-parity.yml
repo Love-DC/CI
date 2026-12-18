@@ -97,6 +97,13 @@ jobs:
             }
             $edge = @($res.Lines | Where-Object { $_ -cmatch '^UF_FAUNA_FOOD_EDGE setup=[01] choice=[01] pending=[01] next=[01] visible=[01]$' })
           if ($edge.Count -eq 1) { Write-Output $edge[0] }
+          $safeErrors = @($res.Lines | Where-Object { $_ -cmatch '^\s*(?:SCRIPT ERROR|ERROR|Parse Error):' })
+          $safeCategory = 'other'
+          foreach ($record in $safeErrors) {
+            $safeCategory = if ($record -cmatch 'infer|Variant') { 'type' } elseif ($record -cmatch 'assignment|Unexpected') { 'syntax' } elseif ($record -cmatch 'member|not declared|function') { 'member' } else { 'other' }
+          }
+          $safeLines = @($res.Lines | Where-Object { $_ -cmatch 'test_fauna_food_scan_parity\.gd:([0-9]{1,3})\)?\s*$' } | ForEach-Object { [void]($_ -cmatch 'test_fauna_food_scan_parity\.gd:([0-9]{1,3})\)?\s*$'); [int]$Matches[1] })
+          if ($safeErrors.Count -gt 0) { Write-Output ('UF_FAUNA_FOOD_HEADLESS parse={0} line={1}' -f $safeCategory, (($safeLines | Select-Object -First 1) -as [int])) }
           if ($res.TimedOut -or $res.Code -ne 0) { throw 'window process failed' }
             if (@($res.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'unexpected probe errors' }
             if (@($res.Lines | Where-Object { $_ -ceq 'UF_FAUNA_FOOD_PARITY passed=8 total=8' }).Count -ne 1) { throw 'missing exact outcome' }
