@@ -88,7 +88,7 @@ jobs:
             $res = Invoke-WindowProcess 'window' $windowArgs 180000
             $state = if ($res.TimedOut) { 'timeout' } elseif ($res.Code -eq 2) { 'exit_two' } elseif ($res.Code -eq 0) { 'exit_zero' } else { 'exit_nonzero' }
             Write-Output ('UF_NATIVE_WINDOW engine={0}' -f $state)
-            $count = [Math]::Min(5, @($res.Lines | Where-Object { $_ -cmatch '^UF_CANCEL_NAMED_PLANK PASS ' }).Count)
+            $count = [Math]::Min(5, @($res.Lines | Where-Object { $_ -cmatch '^CANCEL_NAMED_PLANK PASS ' }).Count)
             Write-Output ('UF_NATIVE_WINDOW progress={0}/5' -f $count)
             $scriptErrors = [Math]::Min(99, @($res.Lines | Where-Object { $_ -match $errorPattern }).Count)
             $summaries = @($res.Lines | Where-Object { $_ -cmatch '^UF_CANCEL_NAMED_PLANK passed=[0-5] total=[0-5]$' })
@@ -101,7 +101,7 @@ jobs:
             if ($res.TimedOut -or $res.Code -ne 0) { throw 'window process failed' }
             if (@($res.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'unexpected probe errors' }
             if (@($res.Lines | Where-Object { $_ -ceq 'UF_CANCEL_NAMED_PLANK passed=5 total=5' }).Count -ne 1) { throw 'missing exact outcome' }
-            if (@($res.Lines | Where-Object { $_ -cmatch '^UF_CANCEL_NAMED_PLANK PASS ' }).Count -ne 5) { throw 'wrong assertion count' }
+            if (@($res.Lines | Where-Object { $_ -cmatch '^CANCEL_NAMED_PLANK PASS ' }).Count -ne 5) { throw 'wrong assertion count' }
             Write-Output 'UF_NATIVE_WINDOW checks=5/5'
           } catch {
             Write-Output "UF_NATIVE_WINDOW failed_stage=$stage"
