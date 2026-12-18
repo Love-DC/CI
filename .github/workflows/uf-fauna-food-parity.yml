@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: 6a1201ea1d13b8c550f34462adba9069b1238703
+          ref: 73baa88c731c74d90b3dda97d4e865860f20a680
           path: source
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           persist-credentials: false
@@ -27,9 +27,9 @@ jobs:
           $stage = 'source_identity'
           try {
             $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne '6a1201ea1d13b8c550f34462adba9069b1238703') { throw 'source mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '73baa88c731c74d90b3dda97d4e865860f20a680') { throw 'source mismatch' }
             $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_fauna_food_scan_parity.gd' 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne '9e488aff208360a66670ec094acb58ad7d82dab9') { throw 'probe mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'de476e05f08fbdc48616f43127de49171c74d4cb') { throw 'probe mismatch' }
             $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/finite_test_profile_guard.gd' 2>$null | Out-String).Trim()
             if ($LASTEXITCODE -ne 0 -or $actual -cne 'e6ca46d5845c2e8ce32bb977484e666ededf4e4e') { throw 'guard mismatch' }
             $stage = 'engine_identity'
@@ -88,15 +88,15 @@ jobs:
             $res = Invoke-WindowProcess 'probe' $probeArgs 180000
             $state = if ($res.TimedOut) { 'timeout' } elseif ($res.Code -eq 2) { 'exit_two' } elseif ($res.Code -eq 0) { 'exit_zero' } else { 'exit_nonzero' }
             Write-Output ('UF_FAUNA_FOOD_HEADLESS engine={0}' -f $state)
-            $count = [Math]::Min(8, @($res.Lines | Where-Object { $_ -cmatch '^UF_FAUNA_FOOD_PARITY PASS ' }).Count)
-            Write-Output ('UF_FAUNA_FOOD_HEADLESS progress={0}/8' -f $count)
+            $count = [Math]::Min(9, @($res.Lines | Where-Object { $_ -cmatch '^UF_FAUNA_FOOD_PARITY PASS ' }).Count)
+            Write-Output ('UF_FAUNA_FOOD_HEADLESS progress={0}/9' -f $count)
             $gates = @($res.Lines | Where-Object { $_ -cmatch '^UF_FAUNA_FOOD_HISTORY case=(near_empty|plentiful) ref_fed=[0-2] candidate_fed=[0-2] gates=[01]{8}$' })
             foreach ($proof in $gates) {
               [void]($proof -cmatch '^UF_FAUNA_FOOD_HISTORY case=(near_empty|plentiful) ref_fed=([0-2]) candidate_fed=([0-2]) gates=([01]{8})$')
               Write-Output ('UF_FAUNA_FOOD_HEADLESS case={0} ref_fed={1} candidate_fed={2} gates={3}' -f $Matches[1], [int]$Matches[2], [int]$Matches[3], $Matches[4])
             }
-            $edge = @($res.Lines | Where-Object { $_ -cmatch '^UF_FAUNA_FOOD_EDGE setup=[01] choice=[01] pending=[01] next=[01] visible=[01]$' })
-          if ($edge.Count -eq 1) { Write-Output $edge[0] }
+            $edge = @($res.Lines | Where-Object { $_ -cmatch '^UF_FAUNA_FOOD_EDGE lane=(?:guarded|unsafe) setup=[01] choice=[01] pending=[01] next=[01] visible=[01]$' })
+          foreach ($record in $edge) { Write-Output $record }
           $safeErrors = @($res.Lines | Where-Object { $_ -cmatch '^\s*(?:SCRIPT ERROR|ERROR|Parse Error):' })
           $safeCategory = 'other'
           foreach ($record in $safeErrors) {
@@ -106,15 +106,15 @@ jobs:
           if ($safeErrors.Count -gt 0) { Write-Output ('UF_FAUNA_FOOD_HEADLESS parse={0} line={1}' -f $safeCategory, (($safeLines | Select-Object -First 1) -as [int])) }
           if ($res.TimedOut -or $res.Code -ne 0) { throw 'window process failed' }
             if (@($res.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'unexpected probe errors' }
-            if (@($res.Lines | Where-Object { $_ -ceq 'UF_FAUNA_FOOD_PARITY passed=8 total=8' }).Count -ne 1) { throw 'missing exact outcome' }
-            if (@($res.Lines | Where-Object { $_ -cmatch '^UF_FAUNA_FOOD_PARITY PASS ' }).Count -ne 8) { throw 'wrong assertion count' }
+            if (@($res.Lines | Where-Object { $_ -ceq 'UF_FAUNA_FOOD_PARITY passed=9 total=9' }).Count -ne 1) { throw 'missing exact outcome' }
+            if (@($res.Lines | Where-Object { $_ -cmatch '^UF_FAUNA_FOOD_PARITY PASS ' }).Count -ne 9) { throw 'wrong assertion count' }
             $reads = @($res.Lines | Where-Object { $_ -cmatch '^UF_FAUNA_FOOD_READS reference=[0-9]{1,4} candidate=[0-9]{1,4}$' })
             if ($reads.Count -ne 1) { throw 'missing exact plant read counters' }
             [void]($reads[0] -cmatch '^UF_FAUNA_FOOD_READS reference=([0-9]{1,4}) candidate=([0-9]{1,4})$')
             $reference = [int]$Matches[1]; $candidate = [int]$Matches[2]
             if ($candidate -le 0 -or $candidate -ne $reference) { throw 'historical plant reads were skipped' }
             Write-Output ('UF_FAUNA_FOOD_HEADLESS history_reads_reference={0} history_reads_candidate={1}' -f $reference, $candidate)
-            Write-Output 'UF_FAUNA_FOOD_HEADLESS checks=8/8'
+            Write-Output 'UF_FAUNA_FOOD_HEADLESS checks=9/9'
           } catch {
             Write-Output "UF_FAUNA_FOOD_HEADLESS failed_stage=$stage"
             exit 1
