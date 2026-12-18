@@ -2,7 +2,7 @@ name: UF Windows preferred bed save and choice evidence
 on:
   push:
     branches:
-      - evidence/uf-bed-preference
+      - evidence/uf-preferred-bed-save
 permissions:
   contents: read
 jobs:
