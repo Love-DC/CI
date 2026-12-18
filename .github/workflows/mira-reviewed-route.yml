@@ -1,0 +1,69 @@
+name: MIRA reviewed routing example CLI
+on:
+  push:
+    branches:
+      - evidence/mira-reviewed-route-142
+permissions:
+  contents: read
+jobs:
+  verify-reviewed-route:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/MIRA
+          ref: 171fac62972bd8e3598f54f7a3349b473eec4625
+          persist-credentials: false
+      - name: Verify source-only developer example
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $stage = 'source'
+          try {
+            if ((git rev-parse HEAD).Trim() -cne '171fac62972bd8e3598f54f7a3349b473eec4625') { throw 'bad revision' }
+            if ((git rev-parse 'HEAD:examples/assembly-reviewed-route/path_reviewed_relaxation.gd').Trim() -cne 'bfe3a89160dcfa03870971aa19151eabcb3f317d') { throw 'bad provider' }
+            if ((git rev-parse 'HEAD:examples/assembly-reviewed-route/verify_reviewed_route.gd').Trim() -cne 'a747f0e0945f966499b3723a865acc6347ca5697') { throw 'bad verifier' }
+            $stage = 'engine'
+            $work = Join-Path $env:RUNNER_TEMP ('mira-route-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $work | Out-Null
+            $zip = Join-Path $work 'godot.zip'
+            Invoke-WebRequest -Uri 'https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip' -OutFile $zip
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953') { throw 'bad engine' }
+            $editor = Join-Path $work 'editor'
+            Expand-Archive -LiteralPath $zip -DestinationPath $editor
+            $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64_console.exe'
+            $stage = 'explicit_scratch_registration'
+            $env:APPDATA = Join-Path $work 'profile'
+            $env:LOCALAPPDATA = $env:APPDATA
+            New-Item -ItemType Directory -Path $env:APPDATA | Out-Null
+            $demo = Join-Path $work 'assembly'
+            Copy-Item -LiteralPath 'experiments/assembly' -Destination $demo -Recurse
+            Copy-Item -LiteralPath 'examples/assembly-reviewed-route/path_reviewed_relaxation.gd', 'examples/assembly-reviewed-route/verify_reviewed_route.gd' -Destination $demo
+            $catalogPath = Join-Path $demo 'components.json'
+            $catalog = Get-Content -Raw -LiteralPath $catalogPath | ConvertFrom-Json -AsHashtable
+            if ($catalog.providers.Contains('reviewed_relaxation')) { throw 'already shipped' }
+            $catalog.providers['reviewed_relaxation'] = @{ capability = 'routes.cardinal'; contract = 1; script = 'path_reviewed_relaxation.gd' }
+            Set-Content -LiteralPath $catalogPath -Value ($catalog | ConvertTo-Json -Depth 12) -Encoding utf8NoBOM
+            $selection = Get-Content -Raw -LiteralPath (Join-Path $demo 'composition.json') | ConvertFrom-Json -AsHashtable
+            $selection.routes = 'reviewed_relaxation'
+            $selectionPath = Join-Path $work 'reviewed.json'
+            Set-Content -LiteralPath $selectionPath -Value ($selection | ConvertTo-Json -Depth 12) -Encoding utf8NoBOM
+            $stage = 'headless_contract'
+            $stdout = Join-Path $work 'probe.stdout'
+            $stderr = Join-Path $work 'probe.stderr'
+            $args = @('--headless', '--audio-driver', 'Dummy', '--path', ('"' + $demo + '"'), '--script', 'res://verify_reviewed_route.gd', '--', '--draft-preview', '--composition', ('"' + $selectionPath + '"'))
+            $child = Start-Process -FilePath $engine -ArgumentList $args -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            if (!$child.WaitForExit(60000)) { try { $child.Kill($true) } catch {}; throw 'timeout' }
+            $child.Refresh()
+            $lines = @(Get-Content -LiteralPath $stdout) + @(Get-Content -LiteralPath $stderr)
+            $summary = @($lines | Where-Object { $_ -cmatch '^MIRA_REVIEWED_ROUTE obstacle=[01] invalid=[01] safe=[01] arrived=[01] steps=[0-9]{1,3}$' })
+            if ($summary.Count -eq 1) { Write-Output $summary[0] }
+            if (@($lines | Where-Object { $_ -match 'Parse Error:' }).Count -gt 0) { Write-Output 'MIRA_REVIEWED_ROUTE_CLI error=parse' }
+            elseif (@($lines | Where-Object { $_ -match '^\s*SCRIPT ERROR:' }).Count -gt 0) { Write-Output 'MIRA_REVIEWED_ROUTE_CLI error=runtime' }
+            if ($child.ExitCode -ne 0 -or $summary.Count -ne 1 -or $summary[0] -cnotmatch '^MIRA_REVIEWED_ROUTE obstacle=1 invalid=1 safe=1 arrived=1 steps=[1-9][0-9]{0,2}$') { throw 'outcome failed' }
+          } catch {
+            Write-Output "MIRA_REVIEWED_ROUTE_CLI failed_stage=$stage"
+            exit 1
+          }
