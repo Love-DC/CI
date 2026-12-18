@@ -88,18 +88,10 @@ jobs:
             $result = Invoke-WindowProcess 'compact_probe' $probeArgs 120000
             $engineState = if ($result.TimedOut) { 'timeout' } elseif ($result.Code -eq 0) { 'exit_zero' } elseif ($result.Code -eq 2) { 'exit_two' } else { 'other_nonzero' }
             Write-Output ('UF_CHUNK_PENDING_WINDOWS engine=' + $engineState)
-            $signals = @($result.Lines | Where-Object { $_ -cmatch '^UF_CHUNK_PENDING_INDEX legacy_entries=[0-9]{1,5} index_probes=[0-9]{1,4} crossing=[01] completion=[01] stale=[01]          } catch {
-            Write-Output "UF_CHUNK_PENDING_WINDOWS failed_stage=$stage"
-            exit 1
-          }
- })
+            $signals = @($result.Lines | Where-Object { $_ -cmatch '^UF_CHUNK_PENDING_INDEX legacy_entries=[0-9]{1,5} index_probes=[0-9]{1,4} crossing=[01] completion=[01] stale=[01]$' })
             if ($signals.Count -eq 1) { Write-Output $signals[0] }
             if ($result.TimedOut -or $result.Code -ne 0 -or @($result.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'probe process failed' }
-            if ($signals.Count -ne 1 -or $signals[0] -cnotmatch '^UF_CHUNK_PENDING_INDEX legacy_entries=([0-9]{1,5}) index_probes=([0-9]{1,4}) crossing=1 completion=1 stale=1          } catch {
-            Write-Output "UF_CHUNK_PENDING_WINDOWS failed_stage=$stage"
-            exit 1
-          }
-) { throw 'probe did not show real complete and stale transactions' }
+            if ($signals.Count -ne 1 -or $signals[0] -cnotmatch '^UF_CHUNK_PENDING_INDEX legacy_entries=([0-9]{1,5}) index_probes=([0-9]{1,4}) crossing=1 completion=1 stale=1$') { throw 'probe did not show real complete and stale transactions' }
             if ([int]$Matches[1] -le [int]$Matches[2] -or [int]$Matches[2] -eq 0) { throw 'expected fewer key lookup steps' }
           } catch {
             Write-Output "UF_CHUNK_PENDING_WINDOWS failed_stage=$stage"
