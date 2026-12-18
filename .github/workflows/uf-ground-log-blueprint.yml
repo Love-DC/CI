@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: 9c35b2df8921a4e66b763d9ae0e9db752864c6a2
+          ref: 1db5e4a9a827d06cef2b8404e361f6ba398ccfda
           path: source
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           persist-credentials: false
@@ -27,9 +27,9 @@ jobs:
           $stage = 'source_identity'
           try {
             $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne '9c35b2df8921a4e66b763d9ae0e9db752864c6a2') { throw 'source mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '1db5e4a9a827d06cef2b8404e361f6ba398ccfda') { throw 'source mismatch' }
             $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_ground_logs_blueprint_window.gd' 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne '8d881df51ada2a81cf96f38833545a031003200f') { throw 'probe mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '57953627990c63db66c9c31d2078de994115e5a5') { throw 'probe mismatch' }
             $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/finite_test_profile_guard.gd' 2>$null | Out-String).Trim()
             if ($LASTEXITCODE -ne 0 -or $actual -cne 'e6ca46d5845c2e8ce32bb977484e666ededf4e4e') { throw 'guard mismatch' }
             $stage = 'engine_identity'
