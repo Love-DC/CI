@@ -132,22 +132,7 @@ jobs:
               $res = Invoke-WindowProcess $stage $nativeArgs 180000
               $allowedStage = @($res.Lines | Where-Object { $_ -cmatch '^UF_ISOLATOR_STAGE (?:[0-9]|10)$' } | Select-Object -Last 1)
               if ($allowedStage.Count -eq 1) { Write-Output $allowedStage[0] }
-              $placementPattern = '^UF_ISOLATOR_PLACE (?:stock=[01]|text_focus=[01]|menu=[01] structure=[01] row=[01] control=[01] inside=[01]|selected=[01] legal=[01] visible=[01]|screen=[01] painted=[01] drawn_ok=[01]|site=[01] kind=[01] blueprint=[01] bill=[01] east_off=[01] south_on=[01])
-              $state = if ($res.TimedOut) { 'timeout' } elseif ($res.Code -eq 2) { 'exit_two' } elseif ($res.Code -eq 0) { 'exit_zero' } else { 'exit_nonzero' }
-              $errors = [Math]::Min(99, @($res.Lines | Where-Object { $_ -match $errorPattern }).Count)
-              if ($errors -gt 0) { Write-Output ('UF_ISOLATOR_FIRST ' + (First-GodotFault $res.Lines)) }
-              $checks = [Math]::Min(99, @($res.Lines | Where-Object { $_ -cmatch '^ISOLATOR PASS ' }).Count)
-              $marker = ('UF_ISOLATOR passed={0} total={0}' -f $expected)
-              $exact = @($res.Lines | Where-Object { $_ -ceq $marker }).Count -eq 1
-              Write-Output ('UF_NATIVE_WINDOW lane={0} engine={1} count={2}/{3} errors={4} exact={5}' -f $lane,$state,$checks,$expected,$errors,[int]$exact)
-              if ($res.TimedOut -or $res.Code -ne 0 -or $checks -ne $expected -or $errors -ne 0 -or !$exact) { throw 'window proof failed' }
-            }
-            Write-Output 'UF_NATIVE_WINDOW checks=10/10'
-          } catch {
-            Write-Output "UF_NATIVE_WINDOW failed_stage=$stage"
-            exit 1
-          }
-
+              $placementPattern = '^UF_ISOLATOR_PLACE (?:stock=[01]|text_focus=[01]|menu=[01] structure=[01] row=[01] control=[01] inside=[01]|selected=[01] legal=[01] visible=[01]|screen=[01] painted=[01] drawn_ok=[01]|site=[01] kind=[01] blueprint=[01] bill=[01] east_off=[01] south_on=[01])$'
               $placement = @($res.Lines | Where-Object { $_ -cmatch $placementPattern } | Select-Object -First 6)
               foreach ($line in $placement) { Write-Output $line }
               $state = if ($res.TimedOut) { 'timeout' } elseif ($res.Code -eq 2) { 'exit_two' } elseif ($res.Code -eq 0) { 'exit_zero' } else { 'exit_nonzero' }
