@@ -102,29 +102,7 @@ jobs:
             $reports = @($res.Lines | Where-Object { $_ -cmatch '^TIMBER_CONSERVATION PASS ' })
             $last = "$($reports.Count)/6"
             foreach ($line in $res.Lines) {
-              if ($line -cmatch '^UF_TIMBER_CONSERVATION passed=[0-6] total=[0-6]
-            }
-            $scriptErrors = [Math]::Min(99, @($res.Lines | Where-Object { $_ -match $errorPattern }).Count)
-            Write-Output ('UF_NATIVE_WINDOW progress={0} attempted={1} error_lines={2}' -f $last,$reports.Count,$scriptErrors)
-            if ($res.TimedOut -or $res.Code -ne 0 -or $scriptErrors -ne 0) { throw 'window process failed' }
-            if ($reports.Count -ne 6 -or $last -cne '6/6') { throw 'missing exact outcome' }
-            Write-Output 'UF_NATIVE_WINDOW checks=6/6'
-          } catch {
-            Write-Output "UF_NATIVE_WINDOW failed_stage=$stage"
-            exit 1
-          }
- -or $line -cmatch '^UF_TIMBER_CONSERVATION_STAGE (?:baseline|waiting_growth|manual_cut|boot)
-            }
-            $scriptErrors = [Math]::Min(99, @($res.Lines | Where-Object { $_ -match $errorPattern }).Count)
-            Write-Output ('UF_NATIVE_WINDOW progress={0} attempted={1} error_lines={2}' -f $last,$reports.Count,$scriptErrors)
-            if ($res.TimedOut -or $res.Code -ne 0 -or $scriptErrors -ne 0) { throw 'window process failed' }
-            if ($reports.Count -ne 6 -or $last -cne '6/6') { throw 'missing exact outcome' }
-            Write-Output 'UF_NATIVE_WINDOW checks=6/6'
-          } catch {
-            Write-Output "UF_NATIVE_WINDOW failed_stage=$stage"
-            exit 1
-          }
-) { Write-Output $line }
+              if ($line -cmatch '^UF_TIMBER_CONSERVATION passed=[0-6] total=[0-6]$' -or $line -cmatch '^UF_TIMBER_CONSERVATION_STAGE (?:boot|start|menu|baseline|waiting_growth|manual_cut)$') { Write-Output $line }
             }
             $scriptErrors = [Math]::Min(99, @($res.Lines | Where-Object { $_ -match $errorPattern }).Count)
             Write-Output ('UF_NATIVE_WINDOW progress={0} attempted={1} error_lines={2}' -f $last,$reports.Count,$scriptErrors)
