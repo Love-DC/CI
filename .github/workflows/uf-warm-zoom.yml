@@ -83,7 +83,7 @@ jobs:
             $env:APPDATA = $profile
             $env:LOCALAPPDATA = $profile
             $env:UF_CI_WARM_ZOOM_PROFILE = $profile
-            $windowArgs = @('--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', 'res://godot/scripts/dev/perf_probe_warm_zoom_window.gd', '--', '--uf-warm-zoom')
+            $windowArgs = @('--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', 'res://scripts/dev/perf_probe_warm_zoom_window.gd', '--', '--uf-warm-zoom')
             $stage = 'window'
             $res = Invoke-WindowProcess 'window' $windowArgs 240000
             $lanePattern = '^UF_WARM_ZOOM_PHASE ([PR][0-3]|H[01]) valid=([01]) n=128 wheel=(0|32) zoom_lo=[0-9]{1,9} zoom_hi=[0-9]{1,9} p50=[0-9]{1,9} p95=[0-9]{1,9} p99=[0-9]{1,9} max=[0-9]{1,9} wheel95=[0-9]{1,9} quiet95=[0-9]{1,9} over33=[0-9]{1,9} sampler95=[0-9]{1,9} gen=[0-9]{1,9} load=[0-9]{1,9} unload=[0-9]{1,9} stream=[0-9]{1,9} tile_sum=[0-9]{1,9} tile_max=[0-9]{1,9} refresh=[0-9]{1,9} fog=[0-9]{1,9} draws50=[0-9]{1,9} objects95=[0-9]{1,9}$'
