@@ -86,7 +86,19 @@ jobs:
               $project = '"' + (Join-Path $source 'godot') + '"'
               $stage = "import_$which"
               $null = Fresh-Home 'uf-replay-import-'
-              $res = Invoke-WindowProcess "import-$which" @('--headless','--audio-driver','Dummy','--editor','--import','--path',$project) 300000
+              $importArgs = @('--headless','--audio-driver','Dummy','--editor','--import','--path',$project)
+              $res = Invoke-WindowProcess "import-$which" $importArgs 300000
+              if ($res.TimedOut -or $res.Code -ne 0) { throw 'initial import exit failed' }
+              $notes = @($res.Lines | Where-Object { $_ -match '^\s*(?:SCRIPT ERROR|ERROR|Parse Error):' })
+              if ($notes.Count -gt 0) {
+                $translation = 'res://(?:localization/unbroken_frontier|addons/maaacks_game_template/base/translations/menus_translations)\.(?:en|fr|zh_CN|zh_TW)\.translation'
+                $known = "^\s*ERROR: (?:Cannot open file '$translation'|Failed loading resource: $translation)\.$"
+                if (@($notes | Where-Object { $_ -cnotmatch $known }).Count -ne 0) {
+                  Ensure-Ok $res
+                }
+                Write-Output "UF_REPLAY_BOOTSTRAP lane=$which translation=1"
+                $res = Invoke-WindowProcess "translation-$which" $importArgs 300000
+              }
               Ensure-Ok $res
             }
             $source = $B
