@@ -1,0 +1,75 @@
+name: UF headless furnished bedroom recovery contract
+on:
+  push:
+    branches: [evidence/uf-bedroom-floor-recovery]
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: ab61bde3939d863e6ab31cf2ef6e7478bab309d9
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify exact private source and Godot 4.7.2
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = 'ab61bde3939d863e6ab31cf2ef6e7478bab309d9'
+          test "$(git -C source rev-parse 'HEAD:godot/localization/unbroken_frontier.csv')" = '265791b17361b0cfe793b9e527cc49a812e62adb'
+          test "$(git -C source rev-parse 'HEAD:godot/scripts/dev/colony_exploration.gd')" = '06c90572bbdc40f687b6cf35dcffa34b4020ff25'
+          test "$(git -C source rev-parse 'HEAD:godot/scripts/dev/test_bedroom_floor_recovery.gd')" = 'ff85e3dfed6fb20003d3d068a1b0fdc9205c4c64'
+          test "$(git -C source rev-parse 'HEAD:godot/scripts/ui/player_text.gd')" = '6c2fa3827e52b93a5ece9f6091084195c5bea2c5'
+          test "$(git -C source rev-parse 'HEAD:godot/scripts/world/colony_state.gd')" = '034380ba21f2dded5a13d269a7b59b778cd6f085'
+          test "$(git -C source rev-parse 'HEAD:godot/scripts/world/rest_config.gd')" = 'd718e0d1048c3199610bd052e8809762367df456'
+          work="$(mktemp -d "$RUNNER_TEMP/uf-floor-engine-XXXXXX")"
+          curl -fsSL --retry 3 https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -o "$work/godot.zip"
+          echo "cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4  $work/godot.zip" | sha256sum -c >/dev/null
+          unzip -q "$work/godot.zip" -d "$work"
+          engine="$work/Godot_v4.7.2-stable_linux.x86_64"
+          [[ "$("$engine" --version)" = 4.7.2.stable.* ]]
+          printf 'UF_GODOT=%s\n' "$engine" >> "$GITHUB_ENV"
+      - name: Run one controlled two-bed recovery contract privately
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, subprocess, tempfile, uuid
+          from pathlib import Path
+          base = [os.environ["UF_GODOT"], "--headless", "--path", "source/godot"]
+          def run(label, args, limit):
+              suffix = uuid.uuid4().hex
+              with tempfile.TemporaryDirectory(prefix="uf-bedroom-floor-recovery-"+suffix+"_", dir="/tmp") as temp:
+                  profile = Path(temp)
+                  (profile/"godot/app_userdata/Unbroken Frontier").mkdir(parents=True)
+                  env = dict(os.environ, HOME=temp, XDG_DATA_HOME=temp, XDG_CONFIG_HOME=str(profile/"config"))
+                  log = profile/"run.log"
+                  try:
+                      with log.open("wb") as out:
+                          p = subprocess.run(base + args, env=env, stdout=out, stderr=subprocess.STDOUT, timeout=limit)
+                  except subprocess.TimeoutExpired:
+                      print(f"UF_BEDROOM_FLOOR_EVIDENCE stage={label} status=timeout")
+                      raise SystemExit(1)
+                  lines = log.read_text(errors="replace").splitlines()
+                  errors = [line for line in lines if re.match(r"^(ERROR|SCRIPT ERROR|Parse Error):",line)
+                      and not re.match(r"^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )",line)]
+                  if label == "construction":
+                      marker = [m for line in lines if (m := re.fullmatch(r"UF_BEDROOM_FLOOR_RECOVERY passed=([0-6])/6",line))]
+                      total = int(marker[0][1]) if len(marker)==1 else 0
+                      print(f"UF_BEDROOM_FLOOR_EVIDENCE checks={total}/6 errors={len(errors)} exit={p.returncode}")
+                      if p.returncode or errors or total != 6:
+                          raise SystemExit(1)
+                  else:
+                      print(f"UF_BEDROOM_FLOOR_EVIDENCE stage={label} exit={p.returncode} errors={len(errors)}")
+                      if p.returncode or (label == "import" and errors):
+                          raise SystemExit(1)
+          run("bootstrap", ["--editor", "--import", "--quit"], 120)
+          run("import", ["--editor", "--import", "--quit"], 120)
+          run("construction", ["--script", "res://scripts/dev/test_bedroom_floor_recovery.gd", "--", "--uf-bedroom-floor-recovery"], 35)
+          PY
