@@ -1,0 +1,29 @@
+name: UF native request contract self-test
+on:
+  push:
+    branches: [ci/uf-native-request-contract]
+    paths:
+      - 'tools/uf-native-request.ps1'
+      - 'tools/test-uf-native-request.ps1'
+      - '.github/workflows/uf-native-request-contract.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        name: Parse public helpers and run offline synthetic cases
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($path in @('tools/uf-native-request.ps1','tools/test-uf-native-request.ps1')) {
+            $tokens = $null
+            $errors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $env:GITHUB_WORKSPACE $path),[ref]$tokens,[ref]$errors)
+            if (@($errors).Count -ne 0) { throw 'UF_NATIVE_METADATA syntax failed' }
+          }
+          & (Join-Path $env:GITHUB_WORKSPACE 'tools/test-uf-native-request.ps1')
