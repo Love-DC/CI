@@ -1,0 +1,132 @@
+name: UF Windows replay journal equality and ordinary frames
+on:
+  push:
+    branches:
+      - evidence/uf-fauna-replay-frame-compare
+permissions:
+  contents: read
+jobs:
+  native-replay:
+    runs-on: windows-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: 01213145c5016c95cafd8e8c6f88736a6765b408
+          path: baseline
+          fetch-depth: 2
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: cc8cfa7c20c45e324fa230b22b4134e8fe33d7df
+          path: candidate
+          fetch-depth: 2
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          persist-credentials: false
+      - name: Compare exact shadows and ordinary 1x presentation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $stage = 'source_identity'
+          try {
+            $A = Join-Path $env:GITHUB_WORKSPACE 'baseline'
+            $B = Join-Path $env:GITHUB_WORKSPACE 'candidate'
+            if ((& git -C $A rev-parse HEAD) -cne '01213145c5016c95cafd8e8c6f88736a6765b408' -or (& git -C $B rev-parse HEAD) -cne 'cc8cfa7c20c45e324fa230b22b4134e8fe33d7df') { throw 'identity' }
+            $stage = 'engine_identity'
+            $work = Join-Path $env:RUNNER_TEMP ('uf-native-evidence-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $work | Out-Null
+            $zip = Join-Path $work 'godot-editor.zip'
+            Invoke-WebRequest -Uri 'https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip' -OutFile $zip
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953') {
+              throw 'editor digest mismatch'
+            }
+            $editor = Join-Path $work 'editor'
+            Expand-Archive -LiteralPath $zip -DestinationPath $editor
+            $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64_console.exe'
+            $version = (& $engine --version 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $version -cnotmatch '^4\.7\.2\.stable(?:\.|$)') { throw 'editor version mismatch' }
+          
+            function Invoke-WindowProcess([string]$Label, [string[]]$Options, [int]$LimitMs) {
+              $stdout = Join-Path $work "$Label.stdout"
+              $stderr = Join-Path $work "$Label.stderr"
+              $child = Start-Process -FilePath $engine -ArgumentList $Options -WorkingDirectory $source -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              if (!$child.WaitForExit($LimitMs)) {
+                try { $child.Kill($true) } catch {}
+                return @{ Code = -1; TimedOut = $true; Lines = @(Get-Content -LiteralPath $stdout -ErrorAction SilentlyContinue) + @(Get-Content -LiteralPath $stderr -ErrorAction SilentlyContinue) }
+              }
+              $child.Refresh()
+              return @{ Code = $child.ExitCode; Lines = @(Get-Content -LiteralPath $stdout) + @(Get-Content -LiteralPath $stderr) }
+            }
+          
+            function Fresh-Home([string]$Prefix) {
+              $profile = Join-Path $work ($Prefix + [guid]::NewGuid().ToString('N'))
+              New-Item -ItemType Directory -Path $profile | Out-Null
+              $env:APPDATA = $profile
+              $env:LOCALAPPDATA = $profile
+              $env:UF_CI_ISOLATED_PROFILE = $profile
+              $env:UF_CI_FAUNA_READER_PROFILE = $profile
+              return $profile
+            }
+            function Ensure-Ok($Result) {
+              foreach ($line in $Result.Lines) {
+                if ($line -cmatch 'res://scripts/(?:dev/(?:perf_probe_fauna_replay_frames|test_fauna_replay_scan_parity|perf_probe_fauna_reader_pair)|world/(?:chunk_streamer|plant_history_view))\.gd:([0-9]{1,5})') {
+                  Write-Output ('UF_REPLAY_DIAG line={0}' -f [int]$Matches[1])
+                }
+              }
+              if ($Result.TimedOut -or $Result.Code -ne 0 -or @($Result.Lines | Where-Object { $_ -match '^\s*(?:SCRIPT ERROR|ERROR|Parse Error):' }).Count -ne 0) {
+                throw 'private witness failed'
+              }
+            }
+            foreach ($which in @('a','b')) {
+              $source = if ($which -eq 'a') { $A } else { $B }
+              $project = '"' + (Join-Path $source 'godot') + '"'
+              $stage = "import_$which"
+              $null = Fresh-Home 'uf-replay-import-'
+              $res = Invoke-WindowProcess "import-$which" @('--headless','--audio-driver','Dummy','--editor','--import','--path',$project) 300000
+              Ensure-Ok $res
+            }
+            $source = $B
+            $project = '"' + (Join-Path $source 'godot') + '"'
+            $stage = 'cell_archive_equivalence'
+            $null = Fresh-Home 'uf-replay-witness-'
+            $res = Invoke-WindowProcess 'cell-parity' @('--headless','--audio-driver','Dummy','--path',$project,'--script','res://scripts/dev/test_fauna_replay_scan_parity.gd','--','--uf-replay-scan-witness') 65000
+            $res.Lines | Where-Object { $_ -cmatch '^UF_REPLAY_SCAN_(?:CASE gate=[1-4] pass=[01]|RESULT passed=[0-4] total=4)$' } | Write-Output
+            Ensure-Ok $res
+            if (@($res.Lines | Where-Object { $_ -ceq 'UF_REPLAY_SCAN_RESULT passed=4 total=4' }).Count -ne 1) { throw 'parity fixture incomplete' }
+            $witness = @{}
+            foreach ($which in @('a','b')) {
+              $source = if ($which -eq 'a') { $A } else { $B }
+              $project = '"' + (Join-Path $source 'godot') + '"'
+              $stage = "ordered_state_$which"
+              $profile = Fresh-Home 'uf-ci-fauna-reader-'
+              $res = Invoke-WindowProcess "state-$which" @('--audio-driver','Dummy','--rendering-method','gl_compatibility','--resolution','900x600','--path',$project,'--script','res://scripts/dev/perf_probe_fauna_reader_pair.gd','--','--uf-fauna-reader') 165000
+              $res.Lines | Where-Object { $_ -cmatch '^UF_FAUNA_READER_(?:DONE ticks=[0-9]+ slices=[0-9]+ active_ticks=[0-9]+ bites=[0-9]+ transfers=[0-9]+|REJECT stage=[0-9]+)$' } | ForEach-Object { "UF_REPLAY_STATE lane=$which $_" }
+              Ensure-Ok $res
+              $record = Join-Path $profile 'Godot/app_userdata/Unbroken Frontier/uf_fauna_reader.json'
+              $witness[$which] = Get-Content -LiteralPath $record -Raw | ConvertFrom-Json
+            }
+            $stage = 'compare_ordered_state'
+            foreach ($field in @('ticks','slice_count','active_ticks','bites','transfers','checkpoints','timeline')) {
+              $av = ConvertTo-Json -Compress -Depth 12 -InputObject $witness['a'].$field
+              $bv = ConvertTo-Json -Compress -Depth 12 -InputObject $witness['b'].$field
+              if ($av -cne $bv) { throw 'authoritative journal or save mismatch' }
+            }
+            Write-Output 'UF_REPLAY_STATE parity=1'
+            foreach ($which in @('a','b')) {
+              $source = if ($which -eq 'a') { $A } else { $B }
+              $project = '"' + (Join-Path $source 'godot') + '"'
+              $stage = "real_frames_$which"
+              $null = Fresh-Home 'uf-fauna-replay-frames-'
+              $res = Invoke-WindowProcess "frames-$which" @('--audio-driver','Dummy','--rendering-method','gl_compatibility','--resolution','900x600','--path',$project,'--script','res://scripts/dev/perf_probe_fauna_replay_frames.gd','--','--uf-fauna-replay-frames') 165000
+              $res.Lines | Where-Object { $_ -cmatch '^(?:UF_REPLAY_LIVE_(?:FRAME|TICK)(?: [a-z0-9_]{1,16}=[0-9]{1,11}){4,18}|UF_REPLAY_LIVE_REJECT stage=[0-2])$' } | ForEach-Object { "UF_REPLAY_ACTUAL lane=$which $_" }
+              Ensure-Ok $res
+              if (@($res.Lines | Where-Object { $_ -cmatch '^UF_REPLAY_LIVE_FRAME valid=1 ' }).Count -ne 1) { throw 'ordinary window sample unavailable' }
+            }
+          } catch {
+            Write-Output "UF_REPLAY_HARNESS failed_stage=$stage"
+            exit 1
+          }
