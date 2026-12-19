@@ -88,24 +88,12 @@ jobs:
             $projectArg = '"' + (Join-Path $source 'godot') + '"'
             $windowArgs = @('--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', 'res://scripts/dev/test_production_staffing_window.gd')
             $res = Invoke-WindowProcess 'mouse-batch-single' $windowArgs 135000
-            $res.Lines | Where-Object { $_ -cmatch '^UF_PRODUCTION_STAFFING passed=[0-4] total=[0-4]
+            $res.Lines | Where-Object { $_ -cmatch '^UF_PRODUCTION_STAFFING passed=[0-4] total=[0-4]$' } | Write-Output
             $fail = @($res.Lines | Where-Object { $_ -match $errorPattern })
             foreach ($line in $res.Lines) {
               if ($line -cmatch 'res://scripts/dev/test_production_staffing_window\.gd:([0-9]{1,4})') { Write-Output ('UF_PRODUCTION_STAFFING test_line={0}' -f [int]$Matches[1]) }
               if ($line -cmatch 'res://scripts/dev/colony_exploration\.gd:([0-9]{1,5})') { Write-Output ('UF_PRODUCTION_STAFFING product_line={0}' -f [int]$Matches[1]) }
               if ($line -cmatch 'res://scripts/ui/player_hud\.gd:([0-9]{1,4})') { Write-Output ('UF_PRODUCTION_STAFFING ui_line={0}' -f [int]$Matches[1]) }
-            }
-            if ($res.TimedOut -or $res.Code -ne 0 -or $fail.Count -ne 0 -or
-                @($res.Lines | Where-Object { $_ -ceq 'UF_PRODUCTION_STAFFING passed=4 total=4' }).Count -ne 1) { throw 'mouse batch fixture was not validated' }
-          } catch {
-            Write-Output "UF_PRODUCTION_STAFFING_HARNESS failed_stage=$stage"
-            exit 1
-          }
- } | Write-Output
-            $fail = @($res.Lines | Where-Object { $_ -match $errorPattern })
-            foreach ($line in $res.Lines) {
-              if ($line -cmatch 'res://scripts/dev/test_production_staffing_window\.gd:([0-9]{1,4})') { Write-Output ('UF_PRODUCTION_STAFFING test_line={0}' -f [int]$Matches[1]) }
-              if ($line -cmatch 'res://scripts/dev/colony_exploration\.gd:([0-9]{1,5})') { Write-Output ('UF_PRODUCTION_STAFFING product_line={0}' -f [int]$Matches[1]) }
             }
             if ($res.TimedOut -or $res.Code -ne 0 -or $fail.Count -ne 0 -or
                 @($res.Lines | Where-Object { $_ -ceq 'UF_PRODUCTION_STAFFING passed=4 total=4' }).Count -ne 1) { throw 'mouse batch fixture was not validated' }
