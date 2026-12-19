@@ -84,7 +84,12 @@ jobs:
             }
             $stage = 'state_contract'
             $unit = Invoke-WindowProcess 'state' @('--headless','--audio-driver','Dummy','--path',$projectArg,'--script','res://scripts/world/test_blueprint_auto_dispatch.gd') 30000
-            $unitResult = @($unit.Lines | Where-Object { $_ -cmatch '^UF_BLUEPRINT_AUTO_DISPATCH passed=[0-6]/6
+            $unitResult = @($unit.Lines | Where-Object { $_ -cmatch '^UF_BLUEPRINT_AUTO_DISPATCH passed=[0-6]/6$' })
+            $unitProgress = if ($unitResult.Count -eq 1) { ($unitResult[0] -split '=')[-1] } else { 'not_reported' }
+            $unitErrors = @($unit.Lines | Where-Object { $_ -match $errorPattern }).Count
+            Write-Output "UF_BLUEPRINT_AUTO_DISPATCH_EVIDENCE contract=$unitProgress errors=$unitErrors"
+            if ($unit.Code -ne 0 -or $unitProgress -cne '6/6' -or $unitErrors -ne 0) { throw 'state contract failed' }
+            $stage = 'profile'
             $profile = Join-Path $work ('uf-blueprint-auto-dispatch-' + [guid]::NewGuid().ToString('N'))
             New-Item -ItemType Directory -Path $profile | Out-Null
             if (@(Get-ChildItem -Force -LiteralPath $profile).Count -ne 0) { throw 'profile not empty' }
