@@ -112,19 +112,7 @@ jobs:
             $windowArgs = @('--headless', '--audio-driver', 'Dummy', '--path', $projectArg, '--script', 'res://scripts/dev/test_meat_meal_reserve.gd')
             $res = Invoke-WindowProcess 'headless-contract' $windowArgs 150000
             $res.Lines | Where-Object { $_ -cmatch '^UF_MEAT_MEAL_RESERVE passed=[0-4] total=[0-4]$' } | Write-Output
-            $res.Lines | Where-Object { $_ -cmatch '^UF_MEAT_MEAL_RESERVE_GATE (stock|refill)=[01]
-            foreach ($line in $res.Lines) {
-              if ($line -cmatch 'res://scripts/dev/test_meat_meal_reserve\.gd:([0-9]{1,4})') { Write-Output ('UF_MEAT_MEAL_RESERVE test_line={0}' -f [int]$Matches[1]) }
-              if ($line -cmatch 'res://scripts/dev/colony_exploration\.gd:([0-9]{1,5})') { Write-Output ('UF_MEAT_MEAL_RESERVE product_line={0}' -f [int]$Matches[1]) }
-              if ($line -cmatch 'res://scripts/ui/player_hud\.gd:([0-9]{1,4})') { Write-Output ('UF_MEAT_MEAL_RESERVE ui_line={0}' -f [int]$Matches[1]) }
-            }
-            if ($res.TimedOut -or $res.Code -ne 0 -or $fail.Count -ne 0 -or
-                @($res.Lines | Where-Object { $_ -ceq 'UF_MEAT_MEAL_RESERVE passed=4 total=4' }).Count -ne 1) { throw 'meat meal reserve contract was not validated' }
-          } catch {
-            Write-Output "UF_MEAT_MEAL_RESERVE_HARNESS failed_stage=$stage"
-            exit 1
-          }
- } | Write-Output
+            $res.Lines | Where-Object { $_ -cmatch '^UF_MEAT_MEAL_RESERVE_GATE (stock|refill)=[01]$' } | Write-Output
             $fail = @($res.Lines | Where-Object { $_ -match $errorPattern })
             foreach ($line in $res.Lines) {
               if ($line -cmatch 'res://scripts/dev/test_meat_meal_reserve\.gd:([0-9]{1,4})') { Write-Output ('UF_MEAT_MEAL_RESERVE test_line={0}' -f [int]$Matches[1]) }
