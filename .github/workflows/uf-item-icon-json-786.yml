@@ -1,0 +1,101 @@
+name: UF Windows read item icon style from one JSON record
+on:
+  push:
+    branches:
+      - evidence/uf-item-icon-json-786
+permissions:
+  contents: read
+jobs:
+  item-icon-json:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: 214eac94d60569c0139a95444060cd0f16612121
+          path: source
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          persist-credentials: false
+      - name: Verify roof and material contract without exporting private files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          $project = Join-Path $source 'godot'
+          $stage = 'source_identity'
+          try {
+            $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '214eac94d60569c0139a95444060cd0f16612121') { throw 'source mismatch' }
+            $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/rules/test_item_icon_style.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '5a5ba91589077cb767d78b29d5284e0b8393aa0e') { throw 'probe mismatch' }
+            $stage = 'engine_identity'
+            $work = Join-Path $env:RUNNER_TEMP ('uf-native-evidence-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $work | Out-Null
+            $zip = Join-Path $work 'godot-editor.zip'
+            Invoke-WebRequest -Uri 'https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip' -OutFile $zip
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953') {
+              throw 'editor digest mismatch'
+            }
+            $editor = Join-Path $work 'editor'
+            Expand-Archive -LiteralPath $zip -DestinationPath $editor
+            $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64_console.exe'
+            $version = (& $engine --version 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $version -cnotmatch '^4\.7\.2\.stable(?:\.|$)') { throw 'editor version mismatch' }
+          
+            function Invoke-WindowProcess([string]$Label, [string[]]$Options, [int]$LimitMs) {
+              $stdout = Join-Path $work "$Label.stdout"
+              $stderr = Join-Path $work "$Label.stderr"
+              $child = Start-Process -FilePath $engine -ArgumentList $Options -WorkingDirectory $source -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              if (!$child.WaitForExit($LimitMs)) {
+                try { $child.Kill($true) } catch {}
+                return @{ Code = -1; TimedOut = $true; Lines = @(Get-Content -LiteralPath $stdout -ErrorAction SilentlyContinue) + @(Get-Content -LiteralPath $stderr -ErrorAction SilentlyContinue) }
+              }
+              $child.Refresh()
+              return @{ Code = $child.ExitCode; Lines = @(Get-Content -LiteralPath $stdout) + @(Get-Content -LiteralPath $stderr) }
+            }
+          
+            $stage = 'clean_import'
+            $profile = Join-Path $work ('uf-import-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $profile | Out-Null
+            $env:APPDATA = $profile
+            $env:LOCALAPPDATA = $profile
+            $projectArg = '"' + $project + '"'
+            $errorPattern = '^\s*(?:SCRIPT ERROR|ERROR|Parse Error):'
+            $importArgs = @('--headless', '--audio-driver', 'Dummy', '--path', $projectArg, '--editor', '--import')
+            $import = Invoke-WindowProcess 'import-first' $importArgs 300000
+            if ($import.Code -ne 0) { throw 'editor import exit failed' }
+            $errors = @($import.Lines | Where-Object { $_ -match $errorPattern })
+            if ($errors.Count -gt 0) {
+              $translation = 'res://(?:localization/unbroken_frontier|addons/maaacks_game_template/base/translations/menus_translations)\.(?:en|fr|zh_CN|zh_TW)\.translation'
+              $known = "^\s*ERROR: (?:Cannot open file '$translation'|Failed loading resource: $translation)\.$"
+              if (@($errors | Where-Object { $_ -cnotmatch $known }).Count -ne 0) { throw 'unexpected editor import errors' }
+              $import = Invoke-WindowProcess 'import-translation-bootstrap' $importArgs 300000
+              if ($import.Code -ne 0 -or @($import.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'failed translation bootstrap import' }
+            }
+            function Verify-Icon([string]$Label, [string[]]$Extra) {
+              $args = @('--headless', '--audio-driver', 'Dummy', '--path', $projectArg, '--script', 'res://scripts/rules/test_item_icon_style.gd') + $Extra
+              $game = Invoke-WindowProcess $Label $args 90000
+              $bits = @($game.Lines | Where-Object { $_ -cmatch '^UF_ITEM_ICON_GATE pass=[01]$' })
+              $errors = @($game.Lines | Where-Object { $_ -match $errorPattern }).Count
+              $bits | Write-Output
+              Write-Output "UF_ITEM_ICON_SUMMARY mode=$Label steps=$($bits.Count) error_lines=$errors"
+              if ($game.Code -ne 0 -or $errors -ne 0 -or $bits.Count -ne 4 -or 'UF_ITEM_ICON_RESULT passed=4 total=4' -cnotin $game.Lines) { throw 'item icon contract incomplete' }
+            }
+            $stage = 'original_json'
+            Verify-Icon 'original' @()
+            $stage = 'edit_only_item_style'
+            $itemFile = Join-Path $project 'data/builtin_items.json'
+            $before = [IO.File]::ReadAllText($itemFile)
+            $old = '"id":"food.raw_meat","name":"Raw meat","icon":"meat"'
+            $new = '"id":"food.raw_meat","name":"Raw meat","icon":"plank"'
+            if ([regex]::Matches($before,[regex]::Escape($old)).Count -ne 1) { throw 'expected one JSON match' }
+            [IO.File]::WriteAllText($itemFile,$before.Replace($old,$new))
+            $stage = 'changed_json_cold_process'
+            Verify-Icon 'json-only-change' @('--', '--changed-json')
+            Write-Output 'UF_ITEM_ICON_RESULT passed=8 total=8'
+          } catch {
+            Write-Output "UF_ITEM_ICON_FAILED stage=$stage"
+            exit 1
+          }
