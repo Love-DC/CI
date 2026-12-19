@@ -1,0 +1,71 @@
+name: UF headless equal-cost bed comfort decision
+on:
+  push:
+    branches: [evidence/uf-equal-comfort-bed]
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: d6535e77a1177bfe9495219ac0031fa929ecc8e0
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify exact private source and Godot 4.7.2
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = 'd6535e77a1177bfe9495219ac0031fa929ecc8e0'
+          test "$(git -C source rev-parse 'HEAD:godot/scripts/dev/colony_exploration.gd')" = '85ef7d537bbded4892370a282c798f816b769013'
+          test "$(git -C source rev-parse 'HEAD:godot/scripts/dev/test_equal_comfort_bed_choice.gd')" = 'e79f2b84d9b7599cecd35dfd74319d66693bedf3'
+          work="$(mktemp -d "$RUNNER_TEMP/uf-floor-engine-XXXXXX")"
+          curl -fsSL --retry 3 https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -o "$work/godot.zip"
+          echo "cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4  $work/godot.zip" | sha256sum -c >/dev/null
+          unzip -q "$work/godot.zip" -d "$work"
+          engine="$work/Godot_v4.7.2-stable_linux.x86_64"
+          [[ "$("$engine" --version)" = 4.7.2.stable.* ]]
+          printf 'UF_GODOT=%s\n' "$engine" >> "$GITHUB_ENV"
+      - name: Run one controlled exact-bed automatic decision privately
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, subprocess, tempfile, uuid
+          from pathlib import Path
+          base = [os.environ["UF_GODOT"], "--headless", "--path", "source/godot"]
+          def run(label, args, limit):
+              suffix = uuid.uuid4().hex
+              with tempfile.TemporaryDirectory(prefix="uf-equal-comfort-bed-"+suffix+"_", dir="/tmp") as temp:
+                  profile = Path(temp)
+                  (profile/"godot/app_userdata/Unbroken Frontier").mkdir(parents=True)
+                  env = dict(os.environ, HOME=temp, XDG_DATA_HOME=temp, XDG_CONFIG_HOME=str(profile/"config"))
+                  log = profile/"run.log"
+                  try:
+                      with log.open("wb") as out:
+                          p = subprocess.run(base + args, env=env, stdout=out, stderr=subprocess.STDOUT, timeout=limit)
+                  except subprocess.TimeoutExpired:
+                      print(f"UF_EQUAL_COMFORT_EVIDENCE stage={label} status=timeout")
+                      raise SystemExit(1)
+                  lines = log.read_text(errors="replace").splitlines()
+                  errors = [line for line in lines if re.match(r"^(ERROR|SCRIPT ERROR|Parse Error):",line)
+                      and not re.match(r"^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )",line)]
+                  if label == "construction":
+                      marker = [m for line in lines if (m := re.fullmatch(r"UF_EQUAL_COMFORT_BED passed=([0-5])/5",line))]
+                      total = int(marker[0][1]) if len(marker)==1 else 0
+                      print(f"UF_EQUAL_COMFORT_EVIDENCE checks={total}/5 errors={len(errors)} exit={p.returncode}")
+                      if p.returncode or errors or total != 5:
+                          raise SystemExit(1)
+                  else:
+                      print(f"UF_EQUAL_COMFORT_EVIDENCE stage={label} exit={p.returncode} errors={len(errors)}")
+                      if p.returncode or (label == "import" and errors):
+                          raise SystemExit(1)
+          run("bootstrap", ["--editor", "--import", "--quit"], 120)
+          run("import", ["--editor", "--import", "--quit"], 120)
+          run("construction", ["--script", "res://scripts/dev/test_equal_comfort_bed_choice.gd", "--", "--uf-equal-comfort-bed"], 35)
+          PY
