@@ -82,6 +82,27 @@ jobs:
             $ledgerErrors = @($ledger.Lines | Where-Object { $_ -match $errorPattern }).Count
             $ledgerExact = @($ledger.Lines | Where-Object { $_ -ceq 'UF_HUNT_LEDGER stale=1 exact=1 once=1 refuse=1' }).Count -eq 1
             Write-Output ('UF_HUNT_LEDGER exact={0} errors={1}' -f [int]$ledgerExact,[Math]::Min(99,$ledgerErrors))
+            if (!$ledgerExact -or $ledgerErrors -ne 0) {
+              foreach ($line in @($ledger.Lines | Where-Object { $_ -cmatch '^\s*(?:SCRIPT ERROR|ERROR|Parse Error|Compile Error|at )' } | Select-Object -First 20)) {
+                $category = 'other'
+                if ($line -match 'Parse Error') { $category = 'parse' }
+                elseif ($line -match 'Compile Error|Failed to compile|Failed to load script') { $category = 'compile_or_load' }
+                elseif ($line -match 'Invalid assignment|Invalid set index') { $category = 'assignment' }
+                elseif ($line -match 'Invalid call|Nonexistent function') { $category = 'invalid_call' }
+                elseif ($line -match 'Assertion failed') { $category = 'assert' }
+                elseif ($line -match 'Invalid access|Out of bounds') { $category = 'access' }
+                elseif ($line -match 'Translation|Failed loading resource') { $category = 'resource' }
+                $file = 'other'
+                if ($line -match 'test_hunt_ledger\.gd') { $file = 'ledger' }
+                elseif ($line -match 'fauna_ecology\.gd') { $file = 'ecology' }
+                elseif ($line -match 'chunk_data\.gd') { $file = 'chunk' }
+                elseif ($line -match 'item_types\.gd') { $file = 'item' }
+                $num = 0
+                if ($line -match '\.gd:(\d{1,5})\b') { $num = [int]$Matches[1] }
+                Write-Output ('UF_HUNT_DIAG {0} {1} {2}' -f $category,$file,$num)
+              }
+              exit 1
+            }
             if ($ledger.TimedOut -or $ledger.Code -ne 0 -or $ledgerErrors -ne 0 -or !$ledgerExact) { throw 'ledger failed' }
             $stage = 'profile'
             $profile = Join-Path $work ('uf-named-hunt-' + [guid]::NewGuid().ToString('N'))
