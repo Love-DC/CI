@@ -42,16 +42,17 @@ jobs:
             $actual = (& git -C $candidate rev-parse 'HEAD:godot/scripts/dev/perf_probe_fauna_reader_pair.gd' 2>$null | Out-String).Trim()
             if ($LASTEXITCODE -ne 0 -or $actual -cne '0671a5cb33a0b3dc9d0bc271bfd18be254c6f883') { throw 'probe mismatch' }
             $actual = (& git -C $baseline rev-parse 'HEAD:godot/scripts/world/fauna_ecology.gd' 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne 'a1001a6482fb4bd98bcc79261369da3fddc4bdeb') { throw 'baseline production mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '92c7e94c666b399a413bc945811ab6ec15f222d5') { throw 'baseline production mismatch' }
             $actual = (& git -C $candidate rev-parse 'HEAD:godot/scripts/world/fauna_ecology.gd' 2>$null | Out-String).Trim()
             if ($LASTEXITCODE -ne 0 -or $actual -cne 'a1001a6482fb4bd98bcc79261369da3fddc4bdeb') { throw 'candidate production mismatch' }
             $actual = (& git -C $baseline rev-parse 'HEAD:godot/scripts/world/chunk_streamer.gd' 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne '4c8515e8b4fb1713cd597d8a7f6e68d1ab1a081c') { throw 'baseline streamer mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '49a58644e6a3eda6e5496917292d9902d6d2002a') { throw 'baseline streamer mismatch' }
             $actual = (& git -C $candidate rev-parse 'HEAD:godot/scripts/world/chunk_streamer.gd' 2>$null | Out-String).Trim()
             if ($LASTEXITCODE -ne 0 -or $actual -cne '4c8515e8b4fb1713cd597d8a7f6e68d1ab1a081c') { throw 'candidate streamer mismatch' }
             $baselineProbe = Join-Path $baseline 'godot/scripts/dev/perf_probe_fauna_reader_pair.gd'
-            if (Test-Path -LiteralPath $baselineProbe) { throw 'baseline probe path occupied' }
-            Copy-Item -LiteralPath (Join-Path $candidate 'godot/scripts/dev/perf_probe_fauna_reader_pair.gd') -Destination $baselineProbe
+            $actual = (& git -C $baseline rev-parse 'HEAD:godot/scripts/dev/perf_probe_fauna_reader_pair.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'd391f2032981246e49d0e6cedb980964d1c6f7d6') { throw 'unexpected baseline probe identity' }
+            Copy-Item -LiteralPath (Join-Path $candidate 'godot/scripts/dev/perf_probe_fauna_reader_pair.gd') -Destination $baselineProbe -Force
             $stage = 'engine_identity'
             $work = Join-Path $env:RUNNER_TEMP ('uf-native-evidence-' + [guid]::NewGuid().ToString('N'))
             New-Item -ItemType Directory -Path $work | Out-Null
