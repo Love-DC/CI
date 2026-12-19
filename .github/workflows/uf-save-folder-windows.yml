@@ -1,0 +1,138 @@
+name: UF native Windows save folder checks
+on:
+  push:
+    branches:
+      - evidence/uf-save-folder-windows
+permissions:
+  contents: read
+jobs:
+  folder-window:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: 52054a230e9d5d1a66a865259768efecf4b76005
+          path: source
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          persist-credentials: false
+      - name: Verify native input evidence privately
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          $project = Join-Path $source 'godot'
+          $stage = 'source_identity'
+          try {
+            $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '52054a230e9d5d1a66a865259768efecf4b76005') { throw 'source mismatch' }
+            $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_save_folder_lexical.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '3cea393d8a1510f4f4ea45d22abfdc05ff40c299') { throw 'blob mismatch' }
+            $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_save_folder_window.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '66275bc75827efce8293c177044c244a1cc8a9d0') { throw 'blob mismatch' }
+            $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/rules/world_launch.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '73995132d96a74d099777800b3f5c6f4c5063e05') { throw 'blob mismatch' }
+            $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/ui/mod_world_entry.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'bdc6aa7f34e6c804453700b79e2ff4b26443d75e') { throw 'blob mismatch' }
+            $stage = 'engine_identity'
+            $work = Join-Path $env:RUNNER_TEMP ('uf-native-evidence-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $work | Out-Null
+            $zip = Join-Path $work 'godot-editor.zip'
+            Invoke-WebRequest -Uri 'https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip' -OutFile $zip
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953') {
+              throw 'editor digest mismatch'
+            }
+            $editor = Join-Path $work 'editor'
+            Expand-Archive -LiteralPath $zip -DestinationPath $editor
+            $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64_console.exe'
+            $version = (& $engine --version 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $version -cnotmatch '^4\.7\.2\.stable(?:\.|$)') { throw 'editor version mismatch' }
+          
+            function Invoke-WindowProcess([string]$Label, [string[]]$Options, [int]$LimitMs) {
+              $stdout = Join-Path $work "$Label.stdout"
+              $stderr = Join-Path $work "$Label.stderr"
+              $child = Start-Process -FilePath $engine -ArgumentList $Options -WorkingDirectory $source -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              if (!$child.WaitForExit($LimitMs)) {
+                try { $child.Kill($true) } catch {}
+                return @{ Code = -1; TimedOut = $true; Lines = @(Get-Content -LiteralPath $stdout -ErrorAction SilentlyContinue) + @(Get-Content -LiteralPath $stderr -ErrorAction SilentlyContinue) }
+              }
+              $child.Refresh()
+              return @{ Code = $child.ExitCode; Lines = @(Get-Content -LiteralPath $stdout) + @(Get-Content -LiteralPath $stderr) }
+            }
+          
+            $localTemp = [Environment]::GetFolderPath('LocalApplicationData')
+            $stage = 'clean_import'
+            $profile = Join-Path $work ('uf-import-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $profile | Out-Null
+            $env:APPDATA = $profile
+            $env:LOCALAPPDATA = $profile
+            $projectArg = '"' + $project + '"'
+            $errorPattern = '^\s*(?:SCRIPT ERROR|ERROR|Parse Error):'
+            $importArgs = @('--headless', '--audio-driver', 'Dummy', '--path', $projectArg, '--editor', '--import')
+            $import = Invoke-WindowProcess 'import-first' $importArgs 300000
+            if ($import.Code -ne 0) { throw 'editor import exit failed' }
+            $errors = @($import.Lines | Where-Object { $_ -match $errorPattern })
+            if ($errors.Count -gt 0) {
+              $translation = 'res://(?:localization/unbroken_frontier|addons/maaacks_game_template/base/translations/menus_translations)\.(?:en|fr|zh_CN|zh_TW)\.translation'
+              $known = "^\s*ERROR: (?:Cannot open file '$translation'|Failed loading resource: $translation)\.$"
+              if (@($errors | Where-Object { $_ -cnotmatch $known }).Count -ne 0) { throw 'unexpected editor import errors' }
+              $import = Invoke-WindowProcess 'import-translation-bootstrap' $importArgs 300000
+              if ($import.Code -ne 0 -or @($import.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'failed translation bootstrap import' }
+            }
+            $stage = 'lexical'
+            $lexical = Invoke-WindowProcess 'lexical' @('--headless','--audio-driver','Dummy','--path',$projectArg,'--script','res://scripts/dev/test_save_folder_lexical.gd') 30000
+            $lexMarkers = @($lexical.Lines | Where-Object { $_ -cmatch '^UF_SAVE_FOLDER_LEXICAL passed=10/10$' })
+            $lexErrors = @($lexical.Lines | Where-Object { $_ -match $errorPattern }).Count
+            $lexPass = if ($lexical.Code -eq 0 -and $lexMarkers.Count -eq 1 -and $lexErrors -eq 0) { 1 } else { 0 }
+            Write-Output "UF_SAVE_FOLDER_EVIDENCE lexical=$lexPass errors=$lexErrors"
+            if (!$lexPass) { throw 'lexical contract failed' }
+
+            $stage = 'profile'
+            if ($localTemp -cnotmatch '^[A-Za-z]:[\\/]' -or !$localTemp.StartsWith($env:SystemDrive + '\', [StringComparison]::OrdinalIgnoreCase)) {
+              throw 'local test profile unavailable'
+            }
+            $profile = Join-Path $localTemp ('uf-save-folder-window-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $profile | Out-Null
+            if (@(Get-ChildItem -Force -LiteralPath $profile).Count -ne 0) { throw 'profile not empty' }
+            $env:APPDATA = $profile
+            $env:LOCALAPPDATA = $profile
+            $env:UF_CI_ISOLATED_PROFILE = $profile
+            $target = [IO.Path]::GetFullPath((Join-Path $profile 'Godot/app_userdata/Unbroken Frontier/saves')).TrimEnd('\')
+            if (Test-Path -LiteralPath $target) { throw 'isolated directory already existed' }
+
+            $stage = 'window'
+            $args = @('--audio-driver', 'Dummy', '--fixed-fps', '60', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', 'res://scripts/dev/test_save_folder_window.gd', '--', '--uf-save-folder-window')
+            $native = Invoke-WindowProcess 'window' $args 60000
+            $mark = @($native.Lines | Where-Object { $_ -cmatch '^UF_SAVE_FOLDER_WINDOW passed=[0-4]/4$' })
+            $number = if ($mark.Count -eq 1) { ($mark[0] -split '=')[-1] } else { 'none' }
+            $errors = @($native.Lines | Where-Object { $_ -match $errorPattern }).Count
+            $state = if ($native.TimedOut) { 'timeout' } elseif ($native.Code -eq 0) { 'exit_zero' } elseif ($native.Code -eq 2) { 'exit_two' } else { 'exit_nonzero' }
+            Write-Output "UF_SAVE_FOLDER_EVIDENCE native=$number errors=$errors engine=$state"
+            if ($native.Code -ne 0 -or $number -cne '4/4' -or $errors -ne 0) { throw 'native menu proof failed' }
+
+            $stage = 'explorer'
+            $seen = 0
+            try {
+              $shell = New-Object -ComObject Shell.Application
+              for ($i = 0; $i -lt 25 -and $seen -eq 0; $i++) {
+                foreach ($window in @($shell.Windows())) {
+                  try {
+                    if ([IO.Path]::GetFileName([string]$window.FullName) -ine 'explorer.exe') { continue }
+                    $actual = [string]$window.Document.Folder.Self.Path
+                    if (![string]::IsNullOrEmpty($actual) -and [IO.Path]::GetFullPath($actual).TrimEnd('\') -ieq $target) {
+                      $seen = 1
+                      break
+                    }
+                  } catch {}
+                }
+                if ($seen -eq 0) { Start-Sleep -Milliseconds 350 }
+              }
+            } catch {}
+            Write-Output "UF_SAVE_FOLDER_EVIDENCE explorer_exact=$seen"
+            if ($seen -ne 1) { throw 'Explorer exact folder was not observed' }
+          } catch {
+            Write-Output "UF_SAVE_FOLDER_EVIDENCE failed_stage=$stage"
+            exit 1
+          }
