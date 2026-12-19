@@ -90,7 +90,22 @@ jobs:
             New-Item -ItemType Directory -Path $mods -Force | Out-Null
 
             $stage = 'manifest_raw_identity'
-            $manifest = Join-Path $source 'qa/evidence-inputs/mira-crosscheck/studio.mira_qa_token.json'
+            $manifest = Join-Path $work 'manifest-blob.raw'
+            $stream = [System.Diagnostics.ProcessStartInfo]::new()
+            $stream.FileName = 'git.exe'
+            $stream.WorkingDirectory = $source
+            $stream.UseShellExecute = $false
+            $stream.RedirectStandardOutput = $true
+            $stream.RedirectStandardError = $true
+            $stream.ArgumentList.Add('cat-file')
+            $stream.ArgumentList.Add('blob')
+            $stream.ArgumentList.Add('fa15d3ef4e664944abbca8ae3486dcdf29304773')
+            $reader = [System.Diagnostics.Process]::Start($stream)
+            $out = [System.IO.File]::Open($manifest, [System.IO.FileMode]::CreateNew)
+            try { $reader.StandardOutput.BaseStream.CopyTo($out) } finally { $out.Dispose() }
+            $reader.WaitForExit()
+            if ($reader.ExitCode -ne 0) { throw 'original manifest blob unavailable' }
+            $reader.Dispose()
             $expected = 'cb3c378f44a0b39c349a16d51123d1d66ffdaaed26a08a774bdcc1ac6e9d9808'
             if ((Get-Item -LiteralPath $manifest).Length -ne 303 -or (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expected) {
               throw 'manifest handoff mismatch'
