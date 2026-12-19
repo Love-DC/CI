@@ -61,5 +61,20 @@ if ('UF_FLAG 1' -cmatch $pattern) { Write-Output 'synthetic' }
 '@
 Test-Case ((AstErrorCount $knownGood) -eq 0)
 Test-Case ((AstErrorCount $broken) -gt 0)
-if ($passed -ne 22) { throw 'UF_NATIVE_METADATA suite count changed' }
-Write-Output 'UF_NATIVE_METADATA synthetic=22/22'
+# Immutable public workflow examples only; they do not authorize a future fetch.
+$reviewed = @{
+    drill_release = @{ SourceSha = 'dbbed52cb2418272b5e3dc551e8b78943638accc'; ProbeBlobSha = 'bd0d9618446822ab214854b7594d4dcb8af9d129' }
+    circuit_isolator = @{ SourceSha = 'a017deb1e7398f610b24f04682e18ef197ad2ab9'; ProbeBlobSha = '92ac8aa24fb40628bdbf85531e0b19228986ca68' }
+}
+$liveShape = To-Request 'drill_release' $reviewed.drill_release.SourceSha $reviewed.drill_release.ProbeBlobSha
+$coldShape = To-Request 'circuit_isolator' $reviewed.circuit_isolator.SourceSha $reviewed.circuit_isolator.ProbeBlobSha
+$livePlan = ConvertFrom-UFNativeEvidenceRequest ($liveShape | ConvertTo-Json -Compress) $reviewed
+$coldPlan = ConvertFrom-UFNativeEvidenceRequest ($coldShape | ConvertTo-Json -Compress) $reviewed
+Test-Case ($livePlan.SourceSha -ceq $liveShape.source_sha -and $livePlan.ProbeBlobSha -ceq $liveShape.probe_blob_sha -and
+    $livePlan.Lanes.Count -eq 1 -and $livePlan.Lanes[0].Expected -eq 17 -and
+    $livePlan.EngineUri -ceq 'https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip')
+Test-Case ($coldPlan.SourceSha -ceq $coldShape.source_sha -and $coldPlan.ProbeBlobSha -ceq $coldShape.probe_blob_sha -and
+    $coldPlan.Lanes.Count -eq 2 -and $coldPlan.Lanes[0].Expected -eq 7 -and $coldPlan.Lanes[1].Expected -eq 3 -and
+    $coldPlan.EngineSha256 -ceq '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953')
+if ($passed -ne 24) { throw 'UF_NATIVE_METADATA suite count changed' }
+Write-Output 'UF_NATIVE_METADATA synthetic=24/24'
