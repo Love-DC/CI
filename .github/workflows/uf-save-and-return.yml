@@ -91,7 +91,7 @@ jobs:
               if ($ok -cne 'ok') { throw 'isolated parser failed' }
             }
             $stage = 'profile'
-            $profile = Join-Path $work ('uf-save-and-return-' + [guid]::NewGuid().ToString('N'))
+            $profile = Join-Path $work ('uf-save-return-' + [guid]::NewGuid().ToString('N'))
             New-Item -ItemType Directory -Path $profile | Out-Null
             if (@(Get-ChildItem -Force -LiteralPath $profile).Count -ne 0) { throw 'profile not empty' }
             $env:APPDATA = $profile
