@@ -1,0 +1,140 @@
+name: UF native single-colony first day evidence
+on:
+  push:
+    branches:
+      - evidence/uf-first-day-single-colony
+permissions:
+  contents: read
+jobs:
+  first-day-single-colony:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: b0a379b55a6d9c743bff769a05de6a5792f74c40
+          path: source
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          persist-credentials: false
+      - name: Verify native input evidence privately
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          $project = Join-Path $source 'godot'
+          $stage = 'source_identity'
+          try {
+            $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'b0a379b55a6d9c743bff769a05de6a5792f74c40') { throw 'source mismatch' }
+            $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_fresh_first_meal.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'c1d10010dd31447a8699da5d2262149383dd6dfc') { throw 'probe mismatch' }
+            $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_player_first_day.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'a558af45cfa680cdb7ef585dc58561c712d28152') { throw 'probe mismatch' }
+            $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_player_first_day_continue.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'c569c6c3cbe25043ee2371678f7ff9f25d83146e') { throw 'probe mismatch' }
+            $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_first_day_housing_tail.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'c3eeb255c153a308ba2d023c44640308f5fa53db') { throw 'probe mismatch' }
+            $stage = 'engine_identity'
+            $work = Join-Path $env:RUNNER_TEMP ('uf-native-evidence-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $work | Out-Null
+            $zip = Join-Path $work 'godot-editor.zip'
+            Invoke-WebRequest -Uri 'https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip' -OutFile $zip
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953') {
+              throw 'editor digest mismatch'
+            }
+            $editor = Join-Path $work 'editor'
+            Expand-Archive -LiteralPath $zip -DestinationPath $editor
+            $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64_console.exe'
+            $version = (& $engine --version 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $version -cnotmatch '^4\.7\.2\.stable(?:\.|$)') { throw 'editor version mismatch' }
+          
+            function Invoke-WindowProcess([string]$Label, [string[]]$Options, [int]$LimitMs) {
+              $stdout = Join-Path $work "$Label.stdout"
+              $stderr = Join-Path $work "$Label.stderr"
+              $child = Start-Process -FilePath $engine -ArgumentList $Options -WorkingDirectory $source -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              if (!$child.WaitForExit($LimitMs)) {
+                try { $child.Kill($true) } catch {}
+                return @{ Code = -1; TimedOut = $true; Lines = @(Get-Content -LiteralPath $stdout -ErrorAction SilentlyContinue) + @(Get-Content -LiteralPath $stderr -ErrorAction SilentlyContinue) }
+              }
+              $child.Refresh()
+              return @{ Code = $child.ExitCode; Lines = @(Get-Content -LiteralPath $stdout) + @(Get-Content -LiteralPath $stderr) }
+            }
+          
+            $stage = 'clean_import'
+            $profile = Join-Path $work ('uf-import-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $profile | Out-Null
+            $env:APPDATA = $profile
+            $env:LOCALAPPDATA = $profile
+            $projectArg = '"' + $project + '"'
+            $errorPattern = '^\s*(?:SCRIPT ERROR|ERROR|Parse Error):'
+            $importArgs = @('--headless', '--audio-driver', 'Dummy', '--path', $projectArg, '--editor', '--import')
+            $import = Invoke-WindowProcess 'import-first' $importArgs 300000
+            if ($import.Code -ne 0) { throw 'editor import exit failed' }
+            $errors = @($import.Lines | Where-Object { $_ -match $errorPattern })
+            if ($errors.Count -gt 0) {
+              $translation = 'res://(?:localization/unbroken_frontier|addons/maaacks_game_template/base/translations/menus_translations)\.(?:en|fr|zh_CN|zh_TW)\.translation'
+              $known = "^\s*ERROR: (?:Cannot open file '$translation'|Failed loading resource: $translation)\.$"
+              if (@($errors | Where-Object { $_ -cnotmatch $known }).Count -ne 0) { throw 'unexpected editor import errors' }
+              $import = Invoke-WindowProcess 'import-translation-bootstrap' $importArgs 300000
+              if ($import.Code -ne 0 -or @($import.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'failed translation bootstrap import' }
+            }
+            $stage = 'profile'
+            $profile = Join-Path $work ('uf-ci-first-meal-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $profile | Out-Null
+            if (@(Get-ChildItem -Force -LiteralPath $profile).Count -ne 0) { throw 'profile not empty' }
+            $env:APPDATA = $profile
+            $env:LOCALAPPDATA = $profile
+            $env:UF_CI_FIRST_MEAL_PROFILE = $profile
+            $interactive = @('--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg)
+            $stage = 'first_day'
+            $primary = Invoke-WindowProcess 'first-day' ($interactive + @('--script', 'res://scripts/dev/test_player_first_day.gd', '--', '--uf-first-meal')) 720000
+            foreach ($line in $primary.Lines) {
+              if ($line -cmatch '^UF_DAY_PREP real_s=[0-9]{1,5} world_s=[0-9]{1,6} ordered=[01]$' -or
+                  $line -cmatch '^UF_DAY_EAT real_s=[0-9]{1,5} world_s=[0-9]{1,6} food_before_x100=[0-9]{1,5} food_after_x100=[0-9]{1,5} energy_x100=[0-9]{1,5}$' -or
+                  $line -cmatch '^UF_DAY_BRIDGE eaten=[01] checkpoint=[01] housing_stage=[0-9]{1,2} failed=[0-9]{1,2}$' -or
+                  $line -cmatch '^UF_FIRST_DAY_REST_BLOCK energy_x100=[0-9]{1,5} minimum_wall_seconds=[0-9]{1,6}$') { Write-Output $line }
+            }
+            $firstFailure = @($primary.Lines | Where-Object { $_ -cmatch '^\[UF_FIRST_MEAL_FAILED\]' }) | Select-Object -First 1
+            if ($firstFailure) {
+              $cause = switch -Regex ($firstFailure) {
+                'roster|work setup|founder|through UI|distinct|player-assigned' { 'work_setup'; break }
+                'scout|timber' { 'scout'; break }
+                'architect|site|blueprint|construction' { 'first_build'; break }
+                'berry|berries' { 'harvest_or_haul'; break }
+                'stove|cooking|meal in' { 'food_preparation'; break }
+                'recipient|named|actually consumes' { 'named_meal'; break }
+                'F5|checkpoint|shared handoff' { 'save'; break }
+                default { 'other' }
+              }
+              Write-Output "UF_DAY_FAILURE stage=$cause"
+            }
+            $err = @($primary.Lines | Where-Object { $_ -match $errorPattern }).Count
+            Write-Output ('UF_DAY_PROCESS first_error_lines={0} timed_out={1}' -f [Math]::Min(99,$err),[int][bool]$primary.TimedOut)
+            if ($err -gt 0) {
+              $line = @($primary.Lines | Where-Object { $_ -match $errorPattern })[0]
+              $type = if ($line -match 'Cannot infer|inferred from a Variant') { 'type_inference' } elseif ($line -match 'Parse Error') { 'parse' } elseif ($line -match 'Compile Error') { 'compile' } else { 'runtime' }
+              Write-Output "UF_DAY_PROCESS error_class=$type"
+              foreach ($line in $primary.Lines) {
+                if ($line -cmatch '(test_player_first_day|test_fresh_first_meal|test_first_day_housing_tail)\.gd:(\d{1,4})(?:\s|\)|$)') {
+                  Write-Output ('UF_DAY_PROCESS code_site={0}:{1}' -f $Matches[1],[int]$Matches[2])
+                  break
+                }
+              }
+            }
+            if ($err -ne 0 -or $primary.TimedOut -or $primary.Code -ne 0 -or
+                @($primary.Lines | Where-Object { $_ -cmatch '^UF_DAY_BRIDGE eaten=1 checkpoint=1 housing_stage=(16|21) failed=0$' }).Count -ne 1) {
+              throw 'first-day gate not reached'
+            }
+            $stage = 'cold_continue'
+            $cold = Invoke-WindowProcess 'cold-continue' ($interactive + @('--script', 'res://scripts/dev/test_player_first_day_continue.gd', '--', '--uf-first-meal-cold-restore-only')) 90000
+            foreach ($line in $cold.Lines) {
+              if ($line -cmatch '^UF_DAY_COLD stage=[0-9]{1,2} failed=[0-9]{1,2}$') { Write-Output $line }
+            }
+            if ($cold.TimedOut -or $cold.Code -ne 0 -or @($cold.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0 -or
+                @($cold.Lines | Where-Object { $_ -ceq 'UF_DAY_COLD stage=33 failed=0' }).Count -ne 1) { throw 'cold continue gate not reached' }
+          } catch {
+            Write-Output "UF_NATIVE_WINDOW failed_stage=$stage"
+            exit 1
+          }
