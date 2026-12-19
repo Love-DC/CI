@@ -1,0 +1,73 @@
+name: UF headless floor and furniture layout contract
+on:
+  push:
+    branches: [evidence/uf-furniture-floor-contract]
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: ecc80c34871a1ba541e76465e5d0aa56dd0f6373
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify exact private source and Godot 4.7.2
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = 'ecc80c34871a1ba541e76465e5d0aa56dd0f6373'
+          test "$(git -C source rev-parse 'HEAD:godot/localization/unbroken_frontier.csv')" = '8d2dbf04af4b91880e1fa8c7fcc8be71b244a65a'
+          test "$(git -C source rev-parse 'HEAD:godot/scripts/dev/colony_exploration.gd')" = '7b491dd778f0f841aab898b1a45f4704187e00a3'
+          test "$(git -C source rev-parse 'HEAD:godot/scripts/world/colony_state.gd')" = '8398d5b73e13b96b821f97f958fdea258770e32a'
+          test "$(git -C source rev-parse 'HEAD:godot/scripts/world/test_furniture_floor_blueprints.gd')" = '433868d5edc5aa55d03f0d7d55329919ebff4fd1'
+          work="$(mktemp -d "$RUNNER_TEMP/uf-floor-engine-XXXXXX")"
+          curl -fsSL --retry 3 https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -o "$work/godot.zip"
+          echo "cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4  $work/godot.zip" | sha256sum -c >/dev/null
+          unzip -q "$work/godot.zip" -d "$work"
+          engine="$work/Godot_v4.7.2-stable_linux.x86_64"
+          [[ "$("$engine" --version)" = 4.7.2.stable.* ]]
+          printf 'UF_GODOT=%s\n' "$engine" >> "$GITHUB_ENV"
+      - name: Run one floor layout save contract, without uploading output
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, subprocess, tempfile, uuid
+          from pathlib import Path
+          base = [os.environ["UF_GODOT"], "--headless", "--path", "source/godot"]
+          def run(label, args, limit):
+              suffix = uuid.uuid4().hex
+              with tempfile.TemporaryDirectory(prefix="uf-furniture-floor-"+suffix+"_", dir="/tmp") as temp:
+                  profile = Path(temp)
+                  (profile/"godot/app_userdata/Unbroken Frontier").mkdir(parents=True)
+                  env = dict(os.environ, HOME=temp, XDG_DATA_HOME=temp, XDG_CONFIG_HOME=str(profile/"config"))
+                  log = profile/"run.log"
+                  try:
+                      with log.open("wb") as out:
+                          p = subprocess.run(base + args, env=env, stdout=out, stderr=subprocess.STDOUT, timeout=limit)
+                  except subprocess.TimeoutExpired:
+                      print(f"UF_FURNITURE_FLOOR_EVIDENCE stage={label} status=timeout")
+                      raise SystemExit(1)
+                  lines = log.read_text(errors="replace").splitlines()
+                  errors = [line for line in lines if re.match(r"^(ERROR|SCRIPT ERROR|Parse Error):",line)
+                      and not re.match(r"^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )",line)]
+                  if label == "construction":
+                      marker = [m for line in lines if (m := re.fullmatch(r"UF_FURNITURE_FLOOR_BLUEPRINTS passed=([0-6])/6",line))]
+                      total = int(marker[0][1]) if len(marker)==1 else 0
+                      print(f"UF_FURNITURE_FLOOR_EVIDENCE checks={total}/6 errors={len(errors)} exit={p.returncode}")
+                      if p.returncode or errors or total != 6:
+                          raise SystemExit(1)
+                  else:
+                      print(f"UF_FURNITURE_FLOOR_EVIDENCE stage={label} exit={p.returncode} errors={len(errors)}")
+                      if p.returncode or (label == "import" and errors):
+                          raise SystemExit(1)
+          run("bootstrap", ["--editor", "--import", "--quit"], 120)
+          run("import", ["--editor", "--import", "--quit"], 120)
+          run("construction", ["--script", "res://scripts/world/test_furniture_floor_blueprints.gd", "--", "--uf-furniture-floor-blueprints"], 35)
+          PY
