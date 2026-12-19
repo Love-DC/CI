@@ -1,0 +1,104 @@
+name: UF Windows camera-return streaming queue census
+on:
+  push:
+    branches:
+      - evidence/uf-camera-return-stream-queue
+permissions:
+  contents: read
+jobs:
+  camera-return-native:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: 881a53437f0143ee60e653c0bfa746999b3a966b
+          path: source
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          persist-credentials: false
+      - name: Measure paused camera return and exact render queue work
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          $project = Join-Path $source 'godot'
+          $stage = 'source_identity'
+          try {
+            $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '881a53437f0143ee60e653c0bfa746999b3a966b') { throw 'source mismatch' }
+            $candidate = $source
+            $stage = 'engine_identity'
+            $work = Join-Path $env:RUNNER_TEMP ('uf-native-evidence-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $work | Out-Null
+            $zip = Join-Path $work 'godot-editor.zip'
+            Invoke-WebRequest -Uri 'https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip' -OutFile $zip
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953') {
+              throw 'editor digest mismatch'
+            }
+            $editor = Join-Path $work 'editor'
+            Expand-Archive -LiteralPath $zip -DestinationPath $editor
+            $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64_console.exe'
+            $version = (& $engine --version 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $version -cnotmatch '^4\.7\.2\.stable(?:\.|$)') { throw 'editor version mismatch' }
+          
+            function Invoke-WindowProcess([string]$Label, [string[]]$Options, [int]$LimitMs) {
+              $stdout = Join-Path $work "$Label.stdout"
+              $stderr = Join-Path $work "$Label.stderr"
+              $child = Start-Process -FilePath $engine -ArgumentList $Options -WorkingDirectory $source -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              if (!$child.WaitForExit($LimitMs)) {
+                try { $child.Kill($true) } catch {}
+                return @{ Code = -1; TimedOut = $true; Lines = @(Get-Content -LiteralPath $stdout -ErrorAction SilentlyContinue) + @(Get-Content -LiteralPath $stderr -ErrorAction SilentlyContinue) }
+              }
+              $child.Refresh()
+              return @{ Code = $child.ExitCode; Lines = @(Get-Content -LiteralPath $stdout) + @(Get-Content -LiteralPath $stderr) }
+            }
+          
+            $stage = 'clean_import'
+            $errorPattern = '^\s*(?:SCRIPT ERROR|ERROR|Parse Error):'
+            foreach ($checkout in @($candidate)) {
+              $source = $checkout
+              $profile = Join-Path $work ('uf-import-' + [guid]::NewGuid().ToString('N'))
+              New-Item -ItemType Directory -Path $profile | Out-Null
+              $env:APPDATA = $profile
+              $env:LOCALAPPDATA = $profile
+              $projectArg = '"' + (Join-Path $source 'godot') + '"'
+              $args = @('--headless', '--audio-driver', 'Dummy', '--path', $projectArg, '--editor', '--import')
+              $import = Invoke-WindowProcess 'clean-import' $args 300000
+              if ($import.Code -ne 0) { throw 'editor import exit failed' }
+              $errors = @($import.Lines | Where-Object { $_ -match $errorPattern })
+              if ($errors.Count -gt 0) {
+                $translation = 'res://(?:localization/unbroken_frontier|addons/maaacks_game_template/base/translations/menus_translations)\.(?:en|fr|zh_CN|zh_TW)\.translation'
+                $known = "^\s*ERROR: (?:Cannot open file '$translation'|Failed loading resource: $translation)\.$"
+                if (@($errors | Where-Object { $_ -cnotmatch $known }).Count -ne 0) { throw 'unexpected editor import errors' }
+                $import = Invoke-WindowProcess 'translation-bootstrap' $args 300000
+                if ($import.Code -ne 0 -or @($import.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'failed translation import' }
+              }
+            }
+            $stage = 'camera_roundtrip'
+            $profile = Join-Path $work ('uf-camera-roundtrip-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $profile | Out-Null
+            $env:APPDATA = $profile
+            $env:LOCALAPPDATA = $profile
+            $env:UF_CI_ISOLATED_PROFILE = $profile
+            $projectArg = '"' + (Join-Path $source 'godot') + '"'
+            $windowArgs = @('--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', 'res://scripts/dev/perf_probe_camera_roundtrip.gd', '--', '--uf-camera-roundtrip')
+            $res = Invoke-WindowProcess 'camera-roundtrip' $windowArgs 135000
+            $p1 = '^UF_CAMERA_ROUNDTRIP load_radius=\d{1,2} unload_radius=\d{1,2} edges=7 pending_turn=\d{1,5} queued_turn=\d{1,5} generated=\d{1,5} loaded=\d{1,5} erased=\d{1,5} cache_hits=\d{1,5} home_min=[0-9] home_ready_us=\d{1,9}$'
+            $p2 = '^UF_CAMERA_ROUNDTRIP_OPS return_apply=\d{1,5} return_apply_us=\d{1,9} stale_apply=\d{1,5} stale_dirty=\d{1,5} stale_return=\d{1,5} stale_return_us=\d{1,9} stale_return_tile_ops=\d{1,9} stale_at_home=\d{1,5} pinned_outside=\d{1,5} return_erases=\d{1,5} return_erase_us=\d{1,9} far_erase_tile_ops=\d{1,9} stale_peak_cpu_us=\d{1,9} stale_frames50=\d{1,5}$'
+            $p3 = '^UF_CAMERA_ROUNDTRIP_WALL idle_frames=32 return_frames=\d{1,5} stale_frames=\d{1,5} idle_p95_us=\d{1,9} travel_p95_us=\d{1,9} return_p95_us=\d{1,9} stale_p95_us=\d{1,9} other_p95_us=\d{1,9} return_max_us=\d{1,9}$'
+            $errors = @($res.Lines | Where-Object { $_ -match $errorPattern })
+            $res.Lines | Where-Object { $_ -cmatch $p1 -or $_ -cmatch $p2 -or $_ -cmatch $p3 -or $_ -cmatch '^UF_CAMERA_ROUNDTRIP_REJECT stage=[0-6]$' } | Write-Output
+            foreach ($line in $res.Lines) {
+              if ($line -cmatch 'res://scripts/dev/perf_probe_camera_roundtrip\.gd:([0-9]{1,4})') { Write-Output ('UF_CAMERA_ROUNDTRIP test_line={0}' -f [int]$Matches[1]) }
+              if ($line -cmatch 'res://scripts/world/chunk_streamer\.gd:([0-9]{1,5})') { Write-Output ('UF_CAMERA_ROUNDTRIP product_line={0}' -f [int]$Matches[1]) }
+            }
+            if ($res.TimedOut -or $res.Code -ne 0 -or $errors.Count -ne 0 -or
+                @($res.Lines | Where-Object { $_ -cmatch $p1 }).Count -ne 1 -or
+                @($res.Lines | Where-Object { $_ -cmatch $p2 }).Count -ne 1 -or
+                @($res.Lines | Where-Object { $_ -cmatch $p3 }).Count -ne 1) { throw 'incomplete queue census' }
+          } catch {
+            Write-Output "UF_CAMERA_ROUNDTRIP_HARNESS failed_stage=$stage"
+            exit 1
+          }
