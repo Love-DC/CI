@@ -1,0 +1,109 @@
+name: UF native first visible scout
+on:
+  push:
+    branches:
+      - evidence/uf-scout-native-first-ground
+permissions:
+  contents: read
+jobs:
+  first-day-single-colony:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: 18041de043668aed9ea7093a96892b238196b16a
+          path: source
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          persist-credentials: false
+      - name: Verify native input evidence privately
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          $project = Join-Path $source 'godot'
+          $stage = 'source_identity'
+          try {
+            $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '18041de043668aed9ea7093a96892b238196b16a') { throw 'source mismatch' }
+            $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_fresh_first_meal.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'c1d10010dd31447a8699da5d2262149383dd6dfc') { throw 'probe mismatch' }
+            $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_player_first_day.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'a558af45cfa680cdb7ef585dc58561c712d28152') { throw 'probe mismatch' }
+            $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_first_day_housing_tail.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'c3eeb255c153a308ba2d023c44640308f5fa53db') { throw 'probe mismatch' }
+            $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_scout_visible_ground_window.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '586a6b5ff22bb19befe85b67e2a80fef16effdbb') { throw 'probe mismatch' }
+            $stage = 'engine_identity'
+            $work = Join-Path $env:RUNNER_TEMP ('uf-native-evidence-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $work | Out-Null
+            $zip = Join-Path $work 'godot-editor.zip'
+            Invoke-WebRequest -Uri 'https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip' -OutFile $zip
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953') {
+              throw 'editor digest mismatch'
+            }
+            $editor = Join-Path $work 'editor'
+            Expand-Archive -LiteralPath $zip -DestinationPath $editor
+            $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64_console.exe'
+            $version = (& $engine --version 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $version -cnotmatch '^4\.7\.2\.stable(?:\.|$)') { throw 'editor version mismatch' }
+          
+            function Invoke-WindowProcess([string]$Label, [string[]]$Options, [int]$LimitMs) {
+              $stdout = Join-Path $work "$Label.stdout"
+              $stderr = Join-Path $work "$Label.stderr"
+              $child = Start-Process -FilePath $engine -ArgumentList $Options -WorkingDirectory $source -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              if (!$child.WaitForExit($LimitMs)) {
+                try { $child.Kill($true) } catch {}
+                return @{ Code = -1; TimedOut = $true; Lines = @(Get-Content -LiteralPath $stdout -ErrorAction SilentlyContinue) + @(Get-Content -LiteralPath $stderr -ErrorAction SilentlyContinue) }
+              }
+              $child.Refresh()
+              return @{ Code = $child.ExitCode; Lines = @(Get-Content -LiteralPath $stdout) + @(Get-Content -LiteralPath $stderr) }
+            }
+          
+            $stage = 'clean_import'
+            $profile = Join-Path $work ('uf-import-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $profile | Out-Null
+            $env:APPDATA = $profile
+            $env:LOCALAPPDATA = $profile
+            $projectArg = '"' + $project + '"'
+            $errorPattern = '^\s*(?:SCRIPT ERROR|ERROR|Parse Error):'
+            $importArgs = @('--headless', '--audio-driver', 'Dummy', '--path', $projectArg, '--editor', '--import')
+            $import = Invoke-WindowProcess 'import-first' $importArgs 300000
+            if ($import.Code -ne 0) { throw 'editor import exit failed' }
+            $errors = @($import.Lines | Where-Object { $_ -match $errorPattern })
+            if ($errors.Count -gt 0) {
+              $translation = 'res://(?:localization/unbroken_frontier|addons/maaacks_game_template/base/translations/menus_translations)\.(?:en|fr|zh_CN|zh_TW)\.translation'
+              $known = "^\s*ERROR: (?:Cannot open file '$translation'|Failed loading resource: $translation)\.$"
+              if (@($errors | Where-Object { $_ -cnotmatch $known }).Count -ne 0) { throw 'unexpected editor import errors' }
+              $import = Invoke-WindowProcess 'import-translation-bootstrap' $importArgs 300000
+              if ($import.Code -ne 0 -or @($import.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'failed translation bootstrap import' }
+            }
+            $stage = 'profile'
+            $profile = Join-Path $work ('uf-ci-first-meal-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $profile | Out-Null
+            if (@(Get-ChildItem -Force -LiteralPath $profile).Count -ne 0) { throw 'profile not empty' }
+            $env:APPDATA = $profile
+            $env:LOCALAPPDATA = $profile
+            $env:UF_CI_FIRST_MEAL_PROFILE = $profile
+            $interactive = @('--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg)
+            $stage = 'visible_scout'
+            $res = Invoke-WindowProcess 'scout' ($interactive + @('--script', 'res://scripts/dev/test_scout_visible_ground_window.gd', '--', '--uf-first-meal')) 95000
+            foreach ($line in $res.Lines) {
+              if ($line -cmatch '^UF_SCOUT_OLD surface=[0-7] gui=[01]$' -or
+                  $line -cmatch '^UF_SCOUT_CLICK modal=[01] gui=[01] accepted=[01]$' -or
+                  $line -cmatch '^UF_SCOUT_LOCAL stage=[0-5] failed=[0-9]{1,2}$') { Write-Output $line }
+            }
+            $errs = @($res.Lines | Where-Object { $_ -match $errorPattern })
+            Write-Output ('UF_SCOUT_RUN script_errors={0} timed_out={1}' -f [Math]::Min(99,$errs.Count),[int][bool]$res.TimedOut)
+            if ($errs.Count) {
+              $type = if ($errs[0] -match 'Cannot infer|inferred from a Variant') { 'type_inference' } elseif ($errs[0] -match 'Parse Error') { 'parse' } elseif ($errs[0] -match 'Compile Error') { 'compile' } else { 'runtime' }
+              Write-Output "UF_SCOUT_RUN error_class=$type"
+            }
+            if ($errs.Count -ne 0 -or $res.TimedOut -or $res.Code -ne 0 -or
+                @($res.Lines | Where-Object { $_ -ceq 'UF_SCOUT_LOCAL stage=5 failed=0' }).Count -ne 1) { throw 'scout gate not reached' }
+          } catch {
+            Write-Output "UF_NATIVE_WINDOW failed_stage=$stage"
+            exit 1
+          }
