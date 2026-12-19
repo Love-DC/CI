@@ -1,19 +1,19 @@
-name: UF Windows visible loose recipe input hint
+name: UF Windows named start
 on:
   push:
     branches:
-      - evidence/uf-loose-input-hint
+      - evidence/uf-start-single-iron
 permissions:
   contents: read
 jobs:
-  loose-input-hint:
+  start-single-iron:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: a3e3de9882eff4c90f6a7c17a6d7ed7f0447e9e4
+          ref: 708ce63b5e069a6cca326fc193e9a9d54d635559
           path: source
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           persist-credentials: false
@@ -27,9 +27,9 @@ jobs:
           $stage = 'source_identity'
           try {
             $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne 'a3e3de9882eff4c90f6a7c17a6d7ed7f0447e9e4') { throw 'source mismatch' }
-            $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_workshop_loose_input_hint_window.gd' 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne '5862bf7e754a73afc39810b204717bc534c02bef') { throw 'probe mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '708ce63b5e069a6cca326fc193e9a9d54d635559') { throw 'source mismatch' }
+            $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_start_single_iron_window.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'b92f098d2eefce9640d94aacefceacb0354a574a') { throw 'probe mismatch' }
             $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/finite_test_profile_guard.gd' 2>$null | Out-String).Trim()
             if ($LASTEXITCODE -ne 0 -or $actual -cne 'e6ca46d5845c2e8ce32bb977484e666ededf4e4e') { throw 'guard mismatch' }
             $stage = 'engine_identity'
@@ -77,44 +77,44 @@ jobs:
               if ($import.Code -ne 0 -or @($import.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'failed translation bootstrap import' }
             }
             $stage = 'profile'
-            $profile = Join-Path $work ('uf-loose-input-hint-' + [guid]::NewGuid().ToString('N'))
+            $profile = Join-Path $work ('uf-start-single-iron-' + [guid]::NewGuid().ToString('N'))
             New-Item -ItemType Directory -Path $profile | Out-Null
             if (@(Get-ChildItem -Force -LiteralPath $profile).Count -ne 0) { throw 'profile not empty' }
             $env:APPDATA = $profile
             $env:LOCALAPPDATA = $profile
             $env:UF_CI_ISOLATED_PROFILE = $profile
-            $windowArgs = @('--audio-driver', 'Dummy', '--fixed-fps', '60', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', 'res://scripts/dev/test_workshop_loose_input_hint_window.gd')
+            $windowArgs = @('--audio-driver', 'Dummy', '--fixed-fps', '60', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', 'res://scripts/dev/test_start_single_iron_window.gd')
             $stage = 'window'
             $res = Invoke-WindowProcess 'window' $windowArgs 180000
             $state = if ($res.TimedOut) { 'timeout' } elseif ($res.Code -eq 2) { 'exit_two' } elseif ($res.Code -eq 0) { 'exit_zero' } else { 'exit_nonzero' }
             Write-Output ('UF_NATIVE_WINDOW engine={0}' -f $state)
-            $count = [Math]::Min(5, @($res.Lines | Where-Object { $_ -cmatch '^LOOSE_INPUT_HINT PASS ' }).Count)
+            $count = [Math]::Min(5, @($res.Lines | Where-Object { $_ -cmatch '^START_SINGLE_IRON PASS ' }).Count)
             Write-Output ('UF_NATIVE_WINDOW progress={0}/5' -f $count)
-            $setup = @($res.Lines | Where-Object { $_ -cmatch '^LOOSE_INPUT_HINT_SETUP menu=[01] world=[01] eligible=[01]$' })
-            if ($setup.Count -eq 1 -and $setup[0] -cmatch '^LOOSE_INPUT_HINT_SETUP menu=([01]) world=([01]) eligible=([01])$') {
+            $setup = @($res.Lines | Where-Object { $_ -cmatch '^START_SINGLE_IRON_SETUP menu=[01] world=[01] eligible=[01]$' })
+            if ($setup.Count -eq 1 -and $setup[0] -cmatch '^START_SINGLE_IRON_SETUP menu=([01]) world=([01]) eligible=([01])$') {
               Write-Output ('UF_NATIVE_WINDOW setup_menu={0} setup_world={1} setup_eligible={2}' -f $Matches[1], $Matches[2], $Matches[3])
             }
-            $stageGate = @($res.Lines | Where-Object { $_ -cmatch '^LOOSE_INPUT_HINT_PREFLIGHT step=[0-5]$' })
-            if ($stageGate.Count -eq 1 -and $stageGate[0] -cmatch '^LOOSE_INPUT_HINT_PREFLIGHT step=([0-5])$') {
+            $stageGate = @($res.Lines | Where-Object { $_ -cmatch '^START_SINGLE_IRON_PREFLIGHT step=[0-5]$' })
+            if ($stageGate.Count -eq 1 -and $stageGate[0] -cmatch '^START_SINGLE_IRON_PREFLIGHT step=([0-5])$') {
               Write-Output ('UF_NATIVE_WINDOW step={0}' -f $Matches[1])
             }
-            $gates = @($res.Lines | Where-Object { $_ -cmatch '^LOOSE_INPUT_HINT_GATE step=[0-5]$' })
+            $gates = @($res.Lines | Where-Object { $_ -cmatch '^START_SINGLE_IRON_GATE step=[0-5]$' })
             foreach ($gateStep in 0..5) {
-              $seen = if ($gates -ccontains ('LOOSE_INPUT_HINT_GATE step={0}' -f $gateStep)) { 1 } else { 0 }
+              $seen = if ($gates -ccontains ('START_SINGLE_IRON_GATE step={0}' -f $gateStep)) { 1 } else { 0 }
               Write-Output ('UF_NATIVE_WINDOW preflight_{0}={1}' -f $gateStep,$seen)
             }
             $scriptErrors = [Math]::Min(99, @($res.Lines | Where-Object { $_ -match $errorPattern }).Count)
-            $summaries = @($res.Lines | Where-Object { $_ -cmatch '^UF_LOOSE_INPUT_HINT passed=[0-5] total=[0-5]$' })
+            $summaries = @($res.Lines | Where-Object { $_ -cmatch '^UF_START_SINGLE_IRON passed=[0-5] total=[0-5]$' })
             $attempted = 'not_reported'
-            if ($summaries.Count -eq 1 -and $summaries[0] -cmatch '^UF_LOOSE_INPUT_HINT passed=([0-5]) total=([0-5])$') {
+            if ($summaries.Count -eq 1 -and $summaries[0] -cmatch '^UF_START_SINGLE_IRON passed=([0-5]) total=([0-5])$') {
               if ([int]$Matches[1] -eq $count -and [int]$Matches[2] -ge $count) { $attempted = [string][int]$Matches[2] }
             }
             $guard = if ($res.Code -eq 2 -and !$res.TimedOut -and $count -eq 0 -and $attempted -eq 'not_reported' -and $scriptErrors -eq 0) { 'refused' } else { 'not_indicated' }
             Write-Output ('UF_NATIVE_WINDOW attempted={0} error_lines={1} guard={2}' -f $attempted,$scriptErrors,$guard)
             if ($res.TimedOut -or $res.Code -ne 0) { throw 'window process failed' }
             if (@($res.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'unexpected probe errors' }
-            if (@($res.Lines | Where-Object { $_ -ceq 'UF_LOOSE_INPUT_HINT passed=5 total=5' }).Count -ne 1) { throw 'missing exact outcome' }
-            if (@($res.Lines | Where-Object { $_ -cmatch '^LOOSE_INPUT_HINT PASS ' }).Count -ne 5) { throw 'wrong assertion count' }
+            if (@($res.Lines | Where-Object { $_ -ceq 'UF_START_SINGLE_IRON passed=5 total=5' }).Count -ne 1) { throw 'missing exact outcome' }
+            if (@($res.Lines | Where-Object { $_ -cmatch '^START_SINGLE_IRON PASS ' }).Count -ne 5) { throw 'wrong assertion count' }
             Write-Output 'UF_NATIVE_WINDOW checks=5/5'
           } catch {
             Write-Output "UF_NATIVE_WINDOW failed_stage=$stage"
