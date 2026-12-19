@@ -1,0 +1,79 @@
+name: UF headless incomplete-colony contract
+on:
+  push:
+    branches: [evidence/uf-incomplete-save-contract]
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: c04d907d5f71bda36d3e47acf2d72c6e45d57ea7
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify exact source and provision Godot 4.7.2
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = 'c04d907d5f71bda36d3e47acf2d72c6e45d57ea7'
+          test "$(git -C source rev-parse 'HEAD:godot/scripts/dev/test_incomplete_save_contract.gd')" = '06c8bc9863a28f7f20f4b1430b02044b2f8a9ce6'
+          test "$(git -C source rev-parse 'HEAD:godot/scripts/rules/world_launch.gd')" = 'f8185d26605f4c6759236026e49303ba2dd12a1d'
+          test "$(git -C source rev-parse 'HEAD:godot/scripts/ui/mod_world_entry.gd')" = '97d7397cdb69c6d3001d7025274edfd300078ca4'
+          test "$(git -C source rev-parse 'HEAD:godot/scripts/world/world_save.gd')" = '209b5ca67f790cd02a2c826bfe3425d8b1a65240'
+          work="$(mktemp -d "$RUNNER_TEMP/uf-incomplete-engine-XXXXXX")"
+          curl -fsSL --retry 3 https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -o "$work/godot.zip"
+          echo "cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4  $work/godot.zip" | sha256sum -c >/dev/null
+          unzip -q "$work/godot.zip" -d "$work"
+          engine="$work/Godot_v4.7.2-stable_linux.x86_64"
+          [[ "$("$engine" --version)" = 4.7.2.stable.* ]]
+          printf 'UF_GODOT=%s\n' "$engine" >> "$GITHUB_ENV"
+      - name: Execute isolated headless save contract without publishing logs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, subprocess, tempfile
+          from pathlib import Path
+          base = [os.environ["UF_GODOT"], "--headless", "--path", "source/godot"]
+          expected = {
+              "ERROR: [WorldSave:colony_1] load failed: plant history archive cannot be read: history page file is missing: plant_history_test_missing.bin",
+              "ERROR: [WorldSave:colony_2] load failed: plant history archive cannot be read: history page file is missing: plant_history_test_missing.bin",
+              "ERROR: [WorldSave:colony_3] load failed: plant history archive cannot be read: history page is not a readable event array",
+              "ERROR: [WorldSave:colony_4] load failed: unknown save format",
+          }
+          def run(label, args, limit):
+              with tempfile.TemporaryDirectory(prefix="uf-incomplete-contract-", dir=os.environ["RUNNER_TEMP"]) as temp:
+                  env = dict(os.environ, HOME=temp, XDG_DATA_HOME=str(Path(temp)/"uf-incomplete-save-data"), XDG_CONFIG_HOME=str(Path(temp)/"config"))
+                  log = Path(temp)/"run.log"
+                  try:
+                      with log.open("wb") as out:
+                          p = subprocess.run(base + args, env=env, stdout=out, stderr=subprocess.STDOUT, timeout=limit)
+                  except subprocess.TimeoutExpired:
+                      print(f"UF_INCOMPLETE_SAVE_EVIDENCE stage={label} status=timeout")
+                      raise SystemExit(1)
+                  lines = log.read_text(errors="replace").splitlines()
+                  errors = [line for line in lines if re.match(r"^(ERROR|SCRIPT ERROR|Parse Error):",line)
+                      and not re.match(r"^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )",line)]
+                  if label == "check":
+                      unexpected = [line for line in errors if line not in expected]
+                      expected_count = sum(1 for line in errors if line in expected)
+                      marker = [m for line in lines if (m := re.fullmatch(r"UF_INCOMPLETE_SAVE_CONTRACT passed=([0-5])/5",line))]
+                      count = int(marker[0][1]) if len(marker) == 1 else 0
+                      exact = expected_count == 4 and all(errors.count(e) == 1 for e in expected)
+                      print(f"UF_INCOMPLETE_SAVE_EVIDENCE checks={count}/5 unexpected={len(unexpected)} expected={expected_count} exit={p.returncode}")
+                      if p.returncode or unexpected or not exact or count != 5:
+                          raise SystemExit(1)
+                  else:
+                      print(f"UF_INCOMPLETE_SAVE_EVIDENCE stage={label} exit={p.returncode} errors={len(errors)}")
+                      if p.returncode or (label == "import" and errors):
+                          raise SystemExit(1)
+          run("bootstrap", ["--editor", "--import", "--quit"], 120)
+          run("import", ["--editor", "--import", "--quit"], 120)
+          run("check", ["--script", "res://scripts/dev/test_incomplete_save_contract.gd", "--", "--uf-incomplete-save-contract"], 30)
+          PY
