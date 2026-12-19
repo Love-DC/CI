@@ -2,7 +2,7 @@ name: UF Windows blocked single-resident walk feedback
 on:
   push:
     branches:
-      - evidence/uf-single-walk-route
+      - evidence/uf-single-walk-route-feedback
 permissions:
   contents: read
 jobs:
