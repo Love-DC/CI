@@ -1,0 +1,113 @@
+name: UF Windows actual fauna active-step scopes
+on:
+  push:
+    branches:
+      - evidence/uf-fauna-active-step-scopes
+permissions:
+  contents: read
+jobs:
+  fauna-scope:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: b891148acce26ebd1e872c0a5f2da585c7b0934d
+          path: source
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          persist-credentials: false
+      - name: Verify native input evidence privately
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          $project = Join-Path $source 'godot'
+          $stage = 'source_identity'
+          try {
+            $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'b891148acce26ebd1e872c0a5f2da585c7b0934d') { throw 'source mismatch' }
+            $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/perf_probe_fauna_active_step_scopes.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'bb036f4cdc2d437b4f88cdb19f92f39846a6ca62') { throw 'probe mismatch' }
+            $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/finite_test_profile_guard.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'e6ca46d5845c2e8ce32bb977484e666ededf4e4e') { throw 'guard mismatch' }
+            $stage = 'engine_identity'
+            $work = Join-Path $env:RUNNER_TEMP ('uf-native-evidence-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $work | Out-Null
+            $zip = Join-Path $work 'godot-editor.zip'
+            Invoke-WebRequest -Uri 'https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip' -OutFile $zip
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953') {
+              throw 'editor digest mismatch'
+            }
+            $editor = Join-Path $work 'editor'
+            Expand-Archive -LiteralPath $zip -DestinationPath $editor
+            $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64_console.exe'
+            $version = (& $engine --version 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $version -cnotmatch '^4\.7\.2\.stable(?:\.|$)') { throw 'editor version mismatch' }
+          
+            function Invoke-WindowProcess([string]$Label, [string[]]$Options, [int]$LimitMs) {
+              $stdout = Join-Path $work "$Label.stdout"
+              $stderr = Join-Path $work "$Label.stderr"
+              $child = Start-Process -FilePath $engine -ArgumentList $Options -WorkingDirectory $source -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              if (!$child.WaitForExit($LimitMs)) {
+                try { $child.Kill($true) } catch {}
+                return @{ Code = -1; TimedOut = $true; Lines = @(Get-Content -LiteralPath $stdout -ErrorAction SilentlyContinue) + @(Get-Content -LiteralPath $stderr -ErrorAction SilentlyContinue) }
+              }
+              $child.Refresh()
+              return @{ Code = $child.ExitCode; Lines = @(Get-Content -LiteralPath $stdout) + @(Get-Content -LiteralPath $stderr) }
+            }
+          
+            $stage = 'clean_import'
+            $profile = Join-Path $work ('uf-import-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $profile | Out-Null
+            $env:APPDATA = $profile
+            $env:LOCALAPPDATA = $profile
+            $projectArg = '"' + $project + '"'
+            $errorPattern = '^\s*(?:SCRIPT ERROR|ERROR|Parse Error):'
+            $importArgs = @('--headless', '--audio-driver', 'Dummy', '--path', $projectArg, '--editor', '--import')
+            $import = Invoke-WindowProcess 'import-first' $importArgs 300000
+            if ($import.Code -ne 0) { throw 'editor import exit failed' }
+            $errors = @($import.Lines | Where-Object { $_ -match $errorPattern })
+            if ($errors.Count -gt 0) {
+              $translation = 'res://(?:localization/unbroken_frontier|addons/maaacks_game_template/base/translations/menus_translations)\.(?:en|fr|zh_CN|zh_TW)\.translation'
+              $known = "^\s*ERROR: (?:Cannot open file '$translation'|Failed loading resource: $translation)\.$"
+              if (@($errors | Where-Object { $_ -cnotmatch $known }).Count -ne 0) { throw 'unexpected editor import errors' }
+              $import = Invoke-WindowProcess 'import-translation-bootstrap' $importArgs 300000
+              if ($import.Code -ne 0 -or @($import.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'failed translation bootstrap import' }
+            }
+            $stage = 'profile'
+            $profile = Join-Path $work ('uf-ci-fauna-scope-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $profile | Out-Null
+            if (@(Get-ChildItem -Force -LiteralPath $profile).Count -ne 0) { throw 'profile not empty' }
+            $env:APPDATA = $profile
+            $env:LOCALAPPDATA = $profile
+            $env:UF_CI_FAUNA_SCOPE_PROFILE = $profile
+            $windowArgs = @('--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', 'res://scripts/dev/perf_probe_fauna_active_step_scopes.gd', '--', '--uf-fauna-scope')
+            $stage = 'window'
+            $res = Invoke-WindowProcess 'window' $windowArgs 240000
+            $pattern = '^UF_FAUNA_SCOPE_PHASE (chunk1|chunk2|history_gate|history_prepare|advance|seek|local|bite|pair|move|wander|maint|landing) calls=[0-9]{1,10} units=[0-9]{1,10} total=[0-9]{1,10} p95=[0-9]{1,10} peak=[0-9]{1,10} heavy_half=[0-9]{1,10}$'
+            $timings = @{}
+            foreach ($line in $res.Lines) {
+              if ($line -cmatch 'res://scripts/(?:dev/perf_probe_fauna_active_step_scopes|world/fauna_ecology|world/chunk_streamer)\.gd:([0-9]{1,5})') { Write-Output ('UF_FAUNA_SCOPE_PROBE line={0}' -f [int]$Matches[1]) }
+              if ($line -cmatch 'Parse Error: (Cannot infer|The variable type is being inferred)') { Write-Output 'UF_FAUNA_SCOPE_PROBE parse=inference' }
+              if ($line -cmatch '^UF_FAUNA_SCOPE_REJECT stage=[0-4]$') { Write-Output $line }
+              if ($line -cmatch '^UF_FAUNA_SCOPE_DONE ticks=120 slices=[0-9]{1,4} active_ticks=[0-9]{1,4} bites=[0-9]{1,6} transfers=[0-9]{1,6}$') { Write-Output $line }
+              if ($line -cmatch $pattern) {
+                $key = $Matches[1]
+                if ($timings.ContainsKey($key)) { throw 'duplicate scope' }
+                $timings[$key] = $line
+                Write-Output $line
+              }
+            }
+            $errors = [Math]::Min(99, @($res.Lines | Where-Object { $_ -match $errorPattern }).Count)
+            Write-Output ('UF_FAUNA_SCOPE_WINDOW code={0} errors={1} scopes={2}' -f $res.Code,$errors,$timings.Count)
+            if ($res.TimedOut -or $res.Code -ne 0 -or $errors -ne 0 -or $timings.Count -ne 13) { throw 'incomplete measured scopes' }
+            $report = Get-Content -LiteralPath (Join-Path $profile 'Godot/app_userdata/Unbroken Frontier/uf_fauna_scope.json') -Raw | ConvertFrom-Json
+            if ([int]$report.ticks -ne 120 -or [int]$report.slice_count -lt 40 -or [int]$report.active_ticks -lt 16 -or
+                [int]$report.bites -lt 1 -or $report.checkpoints.Count -ne 4 -or [int]$report.busy95_us -le 0) { throw 'invalid scope witness' }
+            Write-Output ('UF_FAUNA_SCOPE_TOTAL all95={0} active95={1} active99={2}' -f [int]$report.all95_us,[int]$report.busy95_us,[int]$report.busy99_us)
+          } catch {
+            Write-Output "UF_FAUNA_SCOPE_WINDOW failed_stage=$stage"
+            exit 1
+          }
