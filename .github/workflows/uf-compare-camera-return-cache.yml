@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: bb8b2234c0ba5288d844fb575c67dea537ac1048
+          ref: ee5ecbfb14a259c9e5f2803d36cec26b3dd11283
           path: source
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           persist-credentials: false
@@ -34,13 +34,13 @@ jobs:
           $stage = 'source_identity'
           try {
             $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne 'bb8b2234c0ba5288d844fb575c67dea537ac1048') { throw 'source mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'ee5ecbfb14a259c9e5f2803d36cec26b3dd11283') { throw 'source mismatch' }
             $candidate = $source
             $baseline = Join-Path $env:GITHUB_WORKSPACE 'baseline'
             $actual = (& git -C $baseline rev-parse HEAD 2>$null | Out-String).Trim()
             if ($LASTEXITCODE -ne 0 -or $actual -cne 'f4cf688e612823dc7c85f1b938ce56722a8a6a06') { throw 'baseline mismatch' }
             $actual = (& git -C $candidate rev-parse 'HEAD:godot/scripts/dev/perf_probe_camera_return_pair.gd' 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne 'b67b963fa0f6c4eb8846f4ab0489bb0a74569143') { throw 'probe mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'b6f65fcc05358830e4018f98c3d3d791655a0ca3') { throw 'probe mismatch' }
             $actual = (& git -C $baseline rev-parse 'HEAD:godot/scripts/world/chunk_streamer.gd' 2>$null | Out-String).Trim()
             if ($LASTEXITCODE -ne 0 -or $actual -cne '4c8515e8b4fb1713cd597d8a7f6e68d1ab1a081c') { throw 'baseline streamer mismatch' }
             $actual = (& git -C $candidate rev-parse 'HEAD:godot/scripts/world/chunk_streamer.gd' 2>$null | Out-String).Trim()
