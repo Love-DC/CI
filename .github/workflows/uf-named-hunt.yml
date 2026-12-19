@@ -83,9 +83,14 @@ jobs:
             $ledgerExact = @($ledger.Lines | Where-Object { $_ -ceq 'UF_HUNT_LEDGER stale=1 exact=1 once=1 refuse=1' }).Count -eq 1
             Write-Output ('UF_HUNT_LEDGER exact={0} errors={1}' -f [int]$ledgerExact,[Math]::Min(99,$ledgerErrors))
             if (!$ledgerExact -or $ledgerErrors -ne 0) {
-              foreach ($line in @($ledger.Lines | Where-Object { $_ -cmatch '^\s*(?:SCRIPT ERROR|ERROR|Parse Error|Compile Error|at )' } | Select-Object -First 20)) {
+              foreach ($line in @($ledger.Lines | Where-Object { $_ -cmatch '^\s*(?:SCRIPT ERROR|ERROR|Parse Error|Compile Error|at[: ])' } | Select-Object -First 20)) {
                 $category = 'other'
-                if ($line -match 'Parse Error') { $category = 'parse' }
+                if ($line -match 'Could not resolve|Could not preload|Could not find type') { $category = 'missing_ref' }
+                elseif ($line -match 'Cannot infer') { $category = 'inference' }
+                elseif ($line -match 'Function .*not found|Cannot find member') { $category = 'missing_member' }
+                elseif ($line -match 'Warning treated as error') { $category = 'warning_as_error' }
+                elseif ($line -match 'Expected .*|Unexpected .*') { $category = 'syntax' }
+                elseif ($line -match 'Parse Error') { $category = 'parse' }
                 elseif ($line -match 'Compile Error|Failed to compile|Failed to load script') { $category = 'compile_or_load' }
                 elseif ($line -match 'Invalid assignment|Invalid set index') { $category = 'assignment' }
                 elseif ($line -match 'Invalid call|Nonexistent function') { $category = 'invalid_call' }
