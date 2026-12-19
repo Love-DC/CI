@@ -1,0 +1,148 @@
+name: UF Windows matched fauna owner lookup
+on:
+  push:
+    branches:
+      - evidence/uf-fauna-owner-paired
+permissions:
+  contents: read
+jobs:
+  matched-fauna-owner:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: e61e79bf6c4a2fa2c5720f8bd48a644e638bae4c
+          path: source
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: 2cf35eacacc91f39d4d86bc7f0675629628a49b1
+          path: baseline
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          persist-credentials: false
+      - name: Compare native fauna timing and private state
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          $project = Join-Path $source 'godot'
+          $stage = 'source_identity'
+          try {
+            $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'e61e79bf6c4a2fa2c5720f8bd48a644e638bae4c') { throw 'source mismatch' }
+            $candidate = $source
+            $baseline = Join-Path $env:GITHUB_WORKSPACE 'baseline'
+            $actual = (& git -C $baseline rev-parse HEAD 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '2cf35eacacc91f39d4d86bc7f0675629628a49b1') { throw 'baseline mismatch' }
+            $actual = (& git -C $candidate rev-parse 'HEAD:godot/scripts/dev/perf_probe_fauna_owner_pair.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '07d1ef455f79bdbe505aa81f4446a7c0a07e7d2d') { throw 'probe mismatch' }
+            $actual = (& git -C $baseline rev-parse 'HEAD:godot/scripts/world/chunk_streamer.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '79c6077b6ba4605159896d91c8990a30519dc11b') { throw 'baseline production mismatch' }
+            $actual = (& git -C $candidate rev-parse 'HEAD:godot/scripts/world/chunk_streamer.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'a02263d89055142fe608bb0b6bfed1211a446646') { throw 'candidate production mismatch' }
+            $baselineProbe = Join-Path $baseline 'godot/scripts/dev/perf_probe_fauna_owner_pair.gd'
+            if (Test-Path -LiteralPath $baselineProbe) { throw 'baseline probe path occupied' }
+            Copy-Item -LiteralPath (Join-Path $candidate 'godot/scripts/dev/perf_probe_fauna_owner_pair.gd') -Destination $baselineProbe
+            $stage = 'engine_identity'
+            $work = Join-Path $env:RUNNER_TEMP ('uf-native-evidence-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $work | Out-Null
+            $zip = Join-Path $work 'godot-editor.zip'
+            Invoke-WebRequest -Uri 'https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip' -OutFile $zip
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953') {
+              throw 'editor digest mismatch'
+            }
+            $editor = Join-Path $work 'editor'
+            Expand-Archive -LiteralPath $zip -DestinationPath $editor
+            $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64_console.exe'
+            $version = (& $engine --version 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $version -cnotmatch '^4\.7\.2\.stable(?:\.|$)') { throw 'editor version mismatch' }
+          
+            function Invoke-WindowProcess([string]$Label, [string[]]$Options, [int]$LimitMs) {
+              $stdout = Join-Path $work "$Label.stdout"
+              $stderr = Join-Path $work "$Label.stderr"
+              $child = Start-Process -FilePath $engine -ArgumentList $Options -WorkingDirectory $source -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              if (!$child.WaitForExit($LimitMs)) {
+                try { $child.Kill($true) } catch {}
+                return @{ Code = -1; TimedOut = $true; Lines = @(Get-Content -LiteralPath $stdout -ErrorAction SilentlyContinue) + @(Get-Content -LiteralPath $stderr -ErrorAction SilentlyContinue) }
+              }
+              $child.Refresh()
+              return @{ Code = $child.ExitCode; Lines = @(Get-Content -LiteralPath $stdout) + @(Get-Content -LiteralPath $stderr) }
+            }
+          
+            $stage = 'clean_import'
+            $errorPattern = '^\s*(?:SCRIPT ERROR|ERROR|Parse Error):'
+            foreach ($checkout in @($baseline, $candidate)) {
+              $source = $checkout
+              $profile = Join-Path $work ('uf-import-' + [guid]::NewGuid().ToString('N'))
+              New-Item -ItemType Directory -Path $profile | Out-Null
+              $env:APPDATA = $profile
+              $env:LOCALAPPDATA = $profile
+              $projectArg = '"' + (Join-Path $source 'godot') + '"'
+              $args = @('--headless', '--audio-driver', 'Dummy', '--path', $projectArg, '--editor', '--import')
+              $import = Invoke-WindowProcess 'clean-import' $args 300000
+              if ($import.Code -ne 0) { throw 'editor import exit failed' }
+              $errors = @($import.Lines | Where-Object { $_ -match $errorPattern })
+              if ($errors.Count -gt 0) {
+                $translation = 'res://(?:localization/unbroken_frontier|addons/maaacks_game_template/base/translations/menus_translations)\.(?:en|fr|zh_CN|zh_TW)\.translation'
+                $known = "^\s*ERROR: (?:Cannot open file '$translation'|Failed loading resource: $translation)\.$"
+                if (@($errors | Where-Object { $_ -cnotmatch $known }).Count -ne 0) { throw 'unexpected editor import errors' }
+                $import = Invoke-WindowProcess 'translation-bootstrap' $args 300000
+                if ($import.Code -ne 0 -or @($import.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'failed translation import' }
+              }
+            }
+            $reports = @{}
+            foreach ($lane in @('A0','B0','B1','A1')) {
+              $stage = 'window_' + $lane
+              $source = if ($lane.StartsWith('A')) { $baseline } else { $candidate }
+              $profile = Join-Path $work ('uf-ci-fauna-pair-' + [guid]::NewGuid().ToString('N'))
+              New-Item -ItemType Directory -Path $profile | Out-Null
+              $env:APPDATA = $profile
+              $env:LOCALAPPDATA = $profile
+              $env:UF_CI_FAUNA_PAIR_PROFILE = $profile
+              $projectArg = '"' + (Join-Path $source 'godot') + '"'
+              $windowArgs = @('--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', 'res://scripts/dev/perf_probe_fauna_owner_pair.gd', '--', '--uf-fauna-pair')
+              $res = Invoke-WindowProcess $lane $windowArgs 180000
+              foreach ($line in $res.Lines) {
+                if ($line -cmatch '^UF_FAUNA_PAIR_REJECT stage=[0-4]$') { Write-Output "$lane $line" }
+                if ($line -cmatch 'res://scripts/dev/perf_probe_fauna_owner_pair\.gd:([0-9]{1,4})') { Write-Output ('UF_FAUNA_PAIR_PROBE line={0}' -f [int]$Matches[1]) }
+                if ($line -cmatch 'Parse Error: (Cannot infer|The variable type is being inferred)') { Write-Output 'UF_FAUNA_PAIR_PROBE parse=inference' }
+              }
+              $errors = [Math]::Min(99, @($res.Lines | Where-Object { $_ -match $errorPattern }).Count)
+              Write-Output ('UF_FAUNA_PAIR_WINDOW lane={0} code={1} errors={2}' -f $lane,$res.Code,$errors)
+              if ($res.TimedOut -or $res.Code -ne 0 -or $errors -ne 0) { throw 'invalid measured workload' }
+              $resultPath = Join-Path $profile 'Godot/app_userdata/Unbroken Frontier/uf_fauna_pair.json'
+              $result = Get-Content -LiteralPath $resultPath -Raw | ConvertFrom-Json
+              if ([int]$result.ticks -ne 120 -or [int]$result.slice_count -lt 40 -or [int]$result.active_ticks -lt 16 -or
+                  [int]$result.bites -lt 1 -or $result.checkpoints.Count -ne 4 -or
+                  @($result.checkpoints | Where-Object { $_ -cnotmatch '^[0-9a-f]{64}$' }).Count -ne 0 -or
+                  $result.timeline -cnotmatch '^[0-9a-f]{64}$' -or [int]$result.busy95_us -le 0) { throw 'invalid report' }
+              $reports[$lane] = $result
+              Write-Output ('UF_FAUNA_PAIR_LANE {0} ticks={1} slices={2} active={3} bites={4} transfer={5} all95={6} busy50={7} busy95={8} busy99={9}' -f
+                $lane,[int]$result.ticks,[int]$result.slice_count,[int]$result.active_ticks,[int]$result.bites,[int]$result.transfers,
+                [int]$result.all95_us,[int]$result.busy50_us,[int]$result.busy95_us,[int]$result.busy99_us)
+            }
+            $stage = 'state_equivalence'
+            $reference = $reports['A0']
+            foreach ($label in @('B0','B1','A1')) {
+              $report = $reports[$label]
+              if (($report.checkpoints -join ',') -cne ($reference.checkpoints -join ',') -or $report.timeline -cne $reference.timeline -or
+                  [int]$report.slice_count -ne [int]$reference.slice_count -or [int]$report.bites -ne [int]$reference.bites) {
+                Write-Output ('UF_FAUNA_PAIR_RESULT parity=0 lane={0}' -f $label)
+                throw 'deterministic time or record mismatch'
+              }
+            }
+            $meanA = ([double]$reports['A0'].busy95_us + [double]$reports['A1'].busy95_us) / 2.0
+            $meanB = ([double]$reports['B0'].busy95_us + [double]$reports['B1'].busy95_us) / 2.0
+            $improved = [int]($meanB -le $meanA * 0.97 -and
+              [double]$reports['B0'].busy95_us -lt [double]$reports['A0'].busy95_us -and
+              [double]$reports['B1'].busy95_us -lt [double]$reports['A1'].busy95_us)
+            Write-Output ('UF_FAUNA_PAIR_RESULT parity=1 improved={0} active95_A={1} active95_B={2}' -f $improved,[int]$meanA,[int]$meanB)
+          } catch {
+            Write-Output "UF_FAUNA_PAIR_WINDOW failed_stage=$stage"
+            exit 1
+          }
