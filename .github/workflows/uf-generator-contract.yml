@@ -91,7 +91,7 @@ jobs:
             }
             Write-Output 'UF_POWER_SWITCH_PREFLIGHT errors=0'
             $stage = 'power_switch_contract'
-            $profile = Join-Path $work ('uf-power-switch-' + [guid]::NewGuid().ToString('N'))
+            $profile = Join-Path $env:RUNNER_TEMP ('uf-power-switch-' + [guid]::NewGuid().ToString('N'))
             New-Item -ItemType Directory -Path $profile | Out-Null
             $env:APPDATA = $profile
             $env:LOCALAPPDATA = $profile
