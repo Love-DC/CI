@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: 22b0c691deb64d329ff4b1b5e01fc02b83b73dab
+          ref: e7af8a10f515ff6fd09c646b27ac09231c6ffd2f
           path: source
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           persist-credentials: false
@@ -27,9 +27,9 @@ jobs:
           $stage = 'source_identity'
           try {
             $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne '22b0c691deb64d329ff4b1b5e01fc02b83b73dab') { throw 'source mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'e7af8a10f515ff6fd09c646b27ac09231c6ffd2f') { throw 'source mismatch' }
             $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_site_material_priority_window.gd' 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne 'ed867a5394afa0772b782e72df4f2dc1ecaad85e') { throw 'probe mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '51684fd1d420eaf9a249dbdbf830d8d168c23757') { throw 'probe mismatch' }
             $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/finite_test_profile_guard.gd' 2>$null | Out-String).Trim()
             if ($LASTEXITCODE -ne 0 -or $actual -cne 'e6ca46d5845c2e8ce32bb977484e666ededf4e4e') { throw 'guard mismatch' }
             $stage = 'engine_identity'
@@ -87,9 +87,11 @@ jobs:
             foreach ($lane in @('new')) {
               $stage = 'native_' + $lane
               $nativeArgs = $argsBase + @('--', '--site-material-priority')
-              $res = Invoke-WindowProcess $stage $nativeArgs 180000
+              $res = Invoke-WindowProcess $stage $nativeArgs 150000
               $allowedStage = @($res.Lines | Where-Object { $_ -cmatch '^UF_SITE_MATERIAL_STAGE [0-3]$' } | Select-Object -Last 1)
               if ($allowedStage.Count -eq 1) { Write-Output $allowedStage[0] }
+              $facts = @($res.Lines | Where-Object { $_ -cmatch '^UF_SITE_FALLBACK mark=[01] sealed=[01] alternate=[01] grant=[01] delivered=[01]$' } | Select-Object -Last 1)
+              if ($facts.Count -eq 1) { Write-Output $facts[0] }
               $state = if ($res.TimedOut) { 'timeout' } elseif ($res.Code -eq 2) { 'exit_two' } elseif ($res.Code -eq 0) { 'exit_zero' } else { 'exit_nonzero' }
               $errors = [Math]::Min(99, @($res.Lines | Where-Object { $_ -match $errorPattern }).Count)
               $checks = [Math]::Min(4, @($res.Lines | Where-Object { $_ -cmatch '^SITE_MATERIAL_PRIORITY PASS ' }).Count)
