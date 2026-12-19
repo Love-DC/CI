@@ -1,0 +1,158 @@
+name: UF Windows first bed or stove material choice
+on:
+  push:
+    branches:
+      - evidence/uf-first-bed-or-stove
+permissions:
+  contents: read
+jobs:
+  bed-or-stove:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: 6a0cd3e4aa3e334376fbc6188b1725ef77cacb93
+          path: source
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          persist-credentials: false
+      - name: Verify controlled original bed or stove material queue privately
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          $project = Join-Path $source 'godot'
+          $stage = 'source_identity'
+          try {
+            $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '6a0cd3e4aa3e334376fbc6188b1725ef77cacb93') { throw 'source mismatch' }
+            $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_first_bed_or_stove_window.gd' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '5b6dfef98143cc04950355b88aef50cab929d2ce') { throw 'probe mismatch' }
+            $stage = 'engine_identity'
+            $work = Join-Path $env:RUNNER_TEMP ('uf-native-evidence-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $work | Out-Null
+            $zip = Join-Path $work 'godot-editor.zip'
+            Invoke-WebRequest -Uri 'https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip' -OutFile $zip
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953') {
+              throw 'editor digest mismatch'
+            }
+            $editor = Join-Path $work 'editor'
+            Expand-Archive -LiteralPath $zip -DestinationPath $editor
+            $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64_console.exe'
+            $version = (& $engine --version 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $version -cnotmatch '^4\.7\.2\.stable(?:\.|$)') { throw 'editor version mismatch' }
+          
+            function Invoke-WindowProcess([string]$Label, [string[]]$Options, [int]$LimitMs) {
+              $stdout = Join-Path $work "$Label.stdout"
+              $stderr = Join-Path $work "$Label.stderr"
+              $child = Start-Process -FilePath $engine -ArgumentList $Options -WorkingDirectory $source -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              if (!$child.WaitForExit($LimitMs)) {
+                try { $child.Kill($true) } catch {}
+                return @{ Code = -1; TimedOut = $true; Lines = @(Get-Content -LiteralPath $stdout -ErrorAction SilentlyContinue) + @(Get-Content -LiteralPath $stderr -ErrorAction SilentlyContinue) }
+              }
+              $child.Refresh()
+              return @{ Code = $child.ExitCode; Lines = @(Get-Content -LiteralPath $stdout) + @(Get-Content -LiteralPath $stderr) }
+            }
+          
+            $stage = 'clean_import'
+            $profile = Join-Path $work ('uf-import-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $profile | Out-Null
+            $env:APPDATA = $profile
+            $env:LOCALAPPDATA = $profile
+            $projectArg = '"' + $project + '"'
+            $errorPattern = '^\s*(?:SCRIPT ERROR|ERROR|Parse Error):'
+            $importArgs = @('--headless', '--audio-driver', 'Dummy', '--path', $projectArg, '--editor', '--import')
+            $import = Invoke-WindowProcess 'import-first' $importArgs 300000
+            if ($import.Code -ne 0) { throw 'editor import exit failed' }
+            $errors = @($import.Lines | Where-Object { $_ -match $errorPattern })
+            if ($errors.Count -gt 0) {
+              $translation = 'res://(?:localization/unbroken_frontier|addons/maaacks_game_template/base/translations/menus_translations)\.(?:en|fr|zh_CN|zh_TW)\.translation'
+              $known = "^\s*ERROR: (?:Cannot open file '$translation'|Failed loading resource: $translation)\.$"
+              if (@($errors | Where-Object { $_ -cnotmatch $known }).Count -ne 0) { throw 'unexpected editor import errors' }
+              $import = Invoke-WindowProcess 'import-translation-bootstrap' $importArgs 300000
+              if ($import.Code -ne 0 -or @($import.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'failed translation bootstrap import' }
+            }
+            function First-GodotFault([string[]]$Lines) {
+              $start = -1
+              for ($i = 0; $i -lt $Lines.Count; $i++) {
+                if ($Lines[$i] -match '^\s*(?:SCRIPT ERROR|Parse Error):') { $start = $i; break }
+              }
+              if ($start -lt 0) {
+                for ($i = 0; $i -lt $Lines.Count; $i++) {
+                  if ($Lines[$i] -match '^\s*ERROR:') { $start = $i; break }
+                }
+              }
+              if ($start -lt 0) { return 'none none 0' }
+              $line = $Lines[$start]
+              $code = 'other'
+              if ($line -match 'Parse Error|Cannot infer') { $code = 'parse' }
+              elseif ($line -match 'Nonexistent function|Invalid call|Method not found') { $code = 'call' }
+              elseif ($line -match 'Invalid access|Out of bounds|Invalid get index') { $code = 'access' }
+              elseif ($line -match 'Invalid assignment|Invalid set index') { $code = 'assignment' }
+              elseif ($line -match 'Assertion failed') { $code = 'assert' }
+              elseif ($line -match 'Failed to load script|Failed to compile') { $code = 'load' }
+              $paths = @{
+                'res://scripts/dev/test_first_bed_or_stove_window.gd' = 'probe'
+                'res://scripts/dev/colony_exploration.gd' = 'controller'
+                'res://scripts/dev/colonist.gd' = 'resident'
+                'res://scripts/world/work_scheduler.gd' = 'scheduler'
+                'res://scripts/world/colony_state.gd' = 'ledger'
+                'res://scripts/world/chunk_streamer.gd' = 'streamer'
+                'res://scripts/ui/player_hud.gd' = 'hud'
+              }
+              for ($i = $start; $i -lt [Math]::Min($Lines.Count, $start + 9); $i++) {
+                if ($i -gt $start -and $Lines[$i] -match '^\s*(?:SCRIPT ERROR|ERROR|Parse Error):') { break }
+                if ($Lines[$i] -match '(res://[a-z0-9_/.]+\.gd):(\d{1,5})(?:\D|$)') {
+                  if ($paths.ContainsKey($Matches[1])) { return ('{0} {1} {2}' -f $code,$paths[$Matches[1]],[int]$Matches[2]) }
+                  return ('{0} other 0' -f $code)
+                }
+              }
+              return ('{0} unknown 0' -f $code)
+            }
+            $mock = @('ERROR: hidden value', 'SCRIPT ERROR: Invalid call. hidden value', ' at: example (res://scripts/dev/colony_exploration.gd:385)', 'SCRIPT ERROR: second fault')
+            if ((First-GodotFault $mock) -cne 'call controller 385' -or
+                (First-GodotFault @('SCRIPT ERROR: Parse Error: private', ' at: example (res://secret.gd:123)')) -cne 'parse other 0') {
+              throw 'safe diagnostic self-check failed'
+            }
+            $stage = 'parse_probe'
+            $preflightHome = Join-Path $work ('uf-bed-stove-parse-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $preflightHome | Out-Null
+            $env:APPDATA = $preflightHome
+            $env:LOCALAPPDATA = $preflightHome
+            $parseArgs = @('--headless', '--audio-driver', 'Dummy', '--path', $projectArg, '--check-only', '--script', 'res://scripts/dev/test_first_bed_or_stove_window.gd')
+            $checked = Invoke-WindowProcess $stage $parseArgs 120000
+            $n = [Math]::Min(99, @($checked.Lines | Where-Object { $_ -match $errorPattern }).Count)
+            if ($checked.TimedOut -or $checked.Code -ne 0 -or $n -ne 0) {
+              if ($n -gt 0) { Write-Output ('UF_BED_OR_STOVE_PREFLIGHT_FIRST ' + (First-GodotFault $checked.Lines)) }
+              throw 'pinned target probe parse failed'
+            }
+            Write-Output 'UF_BED_OR_STOVE_PREFLIGHT status=passed errors=0'
+            $stage = 'profile'
+            $profile = Join-Path $work ('uf-first-bed-or-stove-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $profile | Out-Null
+            if (@(Get-ChildItem -Force -LiteralPath $profile).Count -ne 0) { throw 'profile not empty' }
+            $env:APPDATA = $profile
+            $env:LOCALAPPDATA = $profile
+            $env:UF_CI_ISOLATED_PROFILE = $profile
+            $argsBase = @('--audio-driver', 'Dummy', '--fixed-fps', '60', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', 'res://scripts/dev/test_first_bed_or_stove_window.gd')
+            $stage = 'native_material_choice'
+            $nativeArgs = $argsBase
+            $expected = 4
+            $res = Invoke-WindowProcess $stage $nativeArgs 240000
+            $phase = @($res.Lines | Where-Object { $_ -cmatch '^UF_BED_OR_STOVE_STAGE [0-4]$' } | Select-Object -Last 1)
+            if ($phase.Count -eq 1) { Write-Output $phase[0] }
+            $state = if ($res.TimedOut) { 'timeout' } elseif ($res.Code -eq 2) { 'exit_two' } elseif ($res.Code -eq 0) { 'exit_zero' } else { 'exit_nonzero' }
+            $errors = [Math]::Min(99, @($res.Lines | Where-Object { $_ -match $errorPattern }).Count)
+            if ($errors -gt 0) { Write-Output ('UF_BED_OR_STOVE_FIRST ' + (First-GodotFault $res.Lines)) }
+            $checks = [Math]::Min(99, @($res.Lines | Where-Object { $_ -cmatch '^BED_OR_STOVE PASS ' }).Count)
+            $marker = ('UF_BED_OR_STOVE passed={0} total={0}' -f $expected)
+            $exact = @($res.Lines | Where-Object { $_ -ceq $marker }).Count -eq 1
+            Write-Output ('UF_NATIVE_WINDOW lane=material engine={0} count={1}/{2} errors={3} exact={4}' -f $state,$checks,$expected,$errors,[int]$exact)
+            if ($res.TimedOut -or $res.Code -ne 0 -or $checks -ne $expected -or $errors -ne 0 -or !$exact) { throw 'window proof failed' }
+            Write-Output 'UF_NATIVE_WINDOW checks=4/4'
+          } catch {
+            Write-Output "UF_NATIVE_WINDOW failed_stage=$stage"
+            exit 1
+          }
