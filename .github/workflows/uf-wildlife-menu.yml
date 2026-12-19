@@ -85,17 +85,7 @@ jobs:
             $windowArgs = @('--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', 'res://scripts/dev/test_wildlife_menu_window.gd')
             $res = Invoke-WindowProcess 'natural' $windowArgs 100000
             $scriptErrors = [Math]::Min(99, @($res.Lines | Where-Object { $_ -match $errorPattern }).Count)
-            $ready = @($res.Lines | Where-Object { $_ -cmatch '^UF_WILDLIFE_MENU_READY live=[0-9]{1,3} painted=[0-9]{1,3} selected=[01] @($res.Lines | Where-Object { $_ -cmatch '^WILDLIFE_MENU PASS gate=[1-4]$' }).Count)
-            $summary = @($res.Lines | Where-Object { $_ -cmatch '^UF_WILDLIFE_MENU passed=[0-4] total=[0-4]$' })
-            if ($summary.Count -eq 1) { Write-Output $summary[0] }
-            Write-Output ("UF_NATIVE_WINDOW progress={0}/4 error_lines={1} timeout={2}" -f $seen,$scriptErrors,[int][bool]$res.TimedOut)
-            if ($res.TimedOut -or $res.Code -ne 0 -or $scriptErrors -ne 0 -or $seen -ne 4 -or $summary.Count -ne 1 -or $summary[0] -cne 'UF_WILDLIFE_MENU passed=4 total=4') { throw 'wildlife menu check failed' }
-            Write-Output 'UF_NATIVE_WINDOW checks=4/4'
-          } catch {
-            Write-Output "UF_NATIVE_WINDOW failed_stage=$stage"
-            exit 1
-          }
- })
+            $ready = @($res.Lines | Where-Object { $_ -cmatch '^UF_WILDLIFE_MENU_READY live=[0-9]{1,3} painted=[0-9]{1,3} selected=[01]$' })
             if ($ready.Count -eq 1) { Write-Output $ready[0] }
             $seen = [Math]::Min(4, @($res.Lines | Where-Object { $_ -cmatch '^WILDLIFE_MENU PASS gate=[1-4]$' }).Count)
             $summary = @($res.Lines | Where-Object { $_ -cmatch '^UF_WILDLIFE_MENU passed=[0-4] total=[0-4]$' })
