@@ -94,22 +94,8 @@ jobs:
               $marker = 'UF_BED_PREFERENCE phase=' + $lane + ' passed=4 total=4'
               $exact = @($res.Lines | Where-Object { $_ -ceq $marker }).Count -eq 1
               Write-Output ('UF_NATIVE_WINDOW lane={0} engine={1} count={2}/4 errors={3} exact={4}' -f $lane,$state,$checks,$errors,[int]$exact)
-              $blocked = @($res.Lines | Where-Object { $_ -cmatch '^UF_BED_REROUTE_TOPOLOGY blocked=1 alternate=[01] -or $res.Code -ne 0 -or $checks -ne 4 -or $errors -ne 0 -or !$exact) { throw 'window proof failed' }
-            }
-            Write-Output 'UF_NATIVE_WINDOW checks=4/4'
-          } catch {
-            Write-Output "UF_NATIVE_WINDOW failed_stage=$stage"
-            exit 1
-          }
- }).Count -eq 1
-              $alternate = @($res.Lines | Where-Object { $_ -cmatch '^UF_BED_REROUTE_TOPOLOGY blocked=[01] alternate=1 -or $res.Code -ne 0 -or $checks -ne 4 -or $errors -ne 0 -or !$exact) { throw 'window proof failed' }
-            }
-            Write-Output 'UF_NATIVE_WINDOW checks=4/4'
-          } catch {
-            Write-Output "UF_NATIVE_WINDOW failed_stage=$stage"
-            exit 1
-          }
- }).Count -eq 1
+              $blocked = @($res.Lines | Where-Object { $_ -ceq 'UF_BED_REROUTE_TOPOLOGY blocked=1 alternate=1' -or $_ -ceq 'UF_BED_REROUTE_TOPOLOGY blocked=1 alternate=0' }).Count -eq 1
+              $alternate = @($res.Lines | Where-Object { $_ -ceq 'UF_BED_REROUTE_TOPOLOGY blocked=1 alternate=1' -or $_ -ceq 'UF_BED_REROUTE_TOPOLOGY blocked=0 alternate=1' }).Count -eq 1
               Write-Output ('UF_BED_REROUTE blocked={0} alternate={1}' -f [int]$blocked,[int]$alternate)
               if ($res.TimedOut -or $res.Code -ne 0 -or $checks -ne 4 -or $errors -ne 0 -or !$exact) { throw 'window proof failed' }
             }
