@@ -88,20 +88,7 @@ jobs:
               $stage = 'native_' + $lane
               $nativeArgs = $argsBase + @('--', '--builder-en-route')
               $res = Invoke-WindowProcess $stage $nativeArgs 180000
-              $allowedStage = @($res.Lines | Where-Object { $_ -cmatch '^UF_BUILDER_STAGE (?:[0-9]|10) if ($res.TimedOut) { 'timeout' } elseif ($res.Code -eq 2) { 'exit_two' } elseif ($res.Code -eq 0) { 'exit_zero' } else { 'exit_nonzero' }
-              $errors = [Math]::Min(99, @($res.Lines | Where-Object { $_ -match $errorPattern }).Count)
-              $checks = [Math]::Min(4, @($res.Lines | Where-Object { $_ -cmatch '^BUILDER_EN_ROUTE PASS ' }).Count)
-              $marker = 'UF_BUILDER_EN_ROUTE phase=' + $lane + ' passed=4 total=4'
-              $exact = @($res.Lines | Where-Object { $_ -ceq $marker }).Count -eq 1
-              Write-Output ('UF_NATIVE_WINDOW lane={0} engine={1} count={2}/4 errors={3} exact={4}' -f $lane,$state,$checks,$errors,[int]$exact)
-              if ($res.TimedOut -or $res.Code -ne 0 -or $checks -ne 4 -or $errors -ne 0 -or !$exact) { throw 'window proof failed' }
-            }
-            Write-Output 'UF_NATIVE_WINDOW checks=4/4'
-          } catch {
-            Write-Output "UF_NATIVE_WINDOW failed_stage=$stage"
-            exit 1
-          }
- } | Select-Object -Last 1)
+              $allowedStage = @($res.Lines | Where-Object { $_ -cmatch '^UF_BUILDER_STAGE (?:[0-9]|10)$' } | Select-Object -Last 1)
               if ($allowedStage.Count -eq 1) { Write-Output $allowedStage[0] }
               $state = if ($res.TimedOut) { 'timeout' } elseif ($res.Code -eq 2) { 'exit_two' } elseif ($res.Code -eq 0) { 'exit_zero' } else { 'exit_nonzero' }
               $errors = [Math]::Min(99, @($res.Lines | Where-Object { $_ -match $errorPattern }).Count)
