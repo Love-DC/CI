@@ -1,0 +1,90 @@
+name: UF Windows native right-click to first context-menu draw
+on:
+  push:
+    branches:
+      - evidence/uf-native-context-latency
+permissions:
+  contents: read
+jobs:
+  native-context:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: e9cfd0acb52ef292f4943fdc617a72068880544b
+          path: source
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          persist-credentials: false
+      - name: Measure native right-click queue to first draw
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          $project = Join-Path $source 'godot'
+          $stage = 'source_identity'
+          try {
+            $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'e9cfd0acb52ef292f4943fdc617a72068880544b') { throw 'source mismatch' }
+            $candidate = $source
+            $stage = 'engine_identity'
+            $work = Join-Path $env:RUNNER_TEMP ('uf-native-evidence-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $work | Out-Null
+            $zip = Join-Path $work 'godot-editor.zip'
+            Invoke-WebRequest -Uri 'https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip' -OutFile $zip
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953') {
+              throw 'editor digest mismatch'
+            }
+            $editor = Join-Path $work 'editor'
+            Expand-Archive -LiteralPath $zip -DestinationPath $editor
+            $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64_console.exe'
+            $version = (& $engine --version 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $version -cnotmatch '^4\.7\.2\.stable(?:\.|$)') { throw 'editor version mismatch' }
+          
+            function Invoke-WindowProcess([string]$Label, [string[]]$Options, [int]$LimitMs) {
+              $stdout = Join-Path $work "$Label.stdout"
+              $stderr = Join-Path $work "$Label.stderr"
+              $child = Start-Process -FilePath $engine -ArgumentList $Options -WorkingDirectory $source -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              if (!$child.WaitForExit($LimitMs)) {
+                try { $child.Kill($true) } catch {}
+                return @{ Code = -1; TimedOut = $true; Lines = @(Get-Content -LiteralPath $stdout -ErrorAction SilentlyContinue) + @(Get-Content -LiteralPath $stderr -ErrorAction SilentlyContinue) }
+              }
+              $child.Refresh()
+              return @{ Code = $child.ExitCode; Lines = @(Get-Content -LiteralPath $stdout) + @(Get-Content -LiteralPath $stderr) }
+            }
+          
+            $stage = 'clean_import'
+            $errorPattern = '^\s*(?:SCRIPT ERROR|ERROR|Parse Error):'
+            foreach ($checkout in @($candidate)) {
+              $source = $checkout
+              $profile = Join-Path $work ('uf-import-' + [guid]::NewGuid().ToString('N'))
+              New-Item -ItemType Directory -Path $profile | Out-Null
+              $env:APPDATA = $profile
+              $env:LOCALAPPDATA = $profile
+              $projectArg = '"' + (Join-Path $source 'godot') + '"'
+              $args = @('--headless', '--audio-driver', 'Dummy', '--path', $projectArg, '--editor', '--import')
+              $import = Invoke-WindowProcess 'clean-import' $args 300000
+              if ($import.Code -ne 0) { throw 'editor import exit failed' }
+              $errors = @($import.Lines | Where-Object { $_ -match $errorPattern })
+              if ($errors.Count -gt 0) {
+                $translation = 'res://(?:localization/unbroken_frontier|addons/maaacks_game_template/base/translations/menus_translations)\.(?:en|fr|zh_CN|zh_TW)\.translation'
+                $known = "^\s*ERROR: (?:Cannot open file '$translation'|Failed loading resource: $translation)\.$"
+                if (@($errors | Where-Object { $_ -cnotmatch $known }).Count -ne 0) { throw 'unexpected editor import errors' }
+                $import = Invoke-WindowProcess 'translation-bootstrap' $args 300000
+                if ($import.Code -ne 0 -or @($import.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'failed translation import' }
+              }
+            }
+            $stage = 'native_queue'
+            $out = @(& (Join-Path $source 'tools/qa/measure_windows_context_latency.ps1') -Engine $engine -Source $source -Scratch $work)
+            $linePattern = '^UF_CONTEXT_LATENCY mode=[01] samples=32 align_width_us=\d{1,8} total_p50_lo_us=\d{1,9} total_p50_hi_us=\d{1,9} total_p95_lo_us=\d{1,9} total_p95_hi_us=\d{1,9} total_max_lo_us=\d{1,9} total_max_hi_us=\d{1,9} receive_p95_mid_us=\d{1,9} paint_p95_us=\d{1,9} over100_certain=\d{1,2} over100_possible=\d{1,2}$'
+            $workload = '^UF_CONTEXT_LATENCY workload_sim_ms=\d{1,8} fauna_ticks=\d{1,8} fauna_slices=\d{1,8}$'
+            $reject = '^UF_CONTEXT_LATENCY_(?:TOOL reject=(?:boot|window|calibration_before|calibration_after|sample_[0-9]{1,2}|check_render_and_clock)|REJECT stage=[0-4])$'
+            $out | Where-Object { $_ -cmatch $linePattern -or $_ -cmatch $workload -or $_ -cmatch $reject } | Write-Output
+            if ($LASTEXITCODE -ne 0 -or @($out | Where-Object { $_ -cmatch $linePattern }).Count -ne 2 -or
+                @($out | Where-Object { $_ -cmatch $workload }).Count -ne 1) { throw 'incomplete native observation' }
+          } catch {
+            Write-Output "UF_CONTEXT_LATENCY_HARNESS failed_stage=$stage"
+            exit 1
+          }
