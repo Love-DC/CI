@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: c842d5e3d6db2957f545dae593e0c74efc99fc9a
+          ref: 9eb1a1d241baab52ea2900bf4d9fe0cfdcba9099
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
@@ -25,7 +25,7 @@ jobs:
       - name: Execute fixed private verification and report only booleans
         shell: pwsh
         env:
-          UF_EXPECTED_SHA: c842d5e3d6db2957f545dae593e0c74efc99fc9a
+          UF_EXPECTED_SHA: 9eb1a1d241baab52ea2900bf4d9fe0cfdcba9099
           UF_VERIFY_INGESTION: 'true'
         run: |
           $ErrorActionPreference = 'Stop'
@@ -38,7 +38,7 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or $head -cne $env:UF_EXPECTED_SHA) { throw 'bad checkout' }
             $tree = @(& git -C $source ls-tree -r HEAD 2>$null)
             if ($LASTEXITCODE -ne 0) { throw 'bad tree' }
-            $blob = '6914057ea58bdd7675ba49f3db74ba41c325e875'
+            $blob = '19c1528927aaca26e99101a0a866e697e2e10976'
             $prefix = "100644 blob $blob`t"
             $matchesForBlob = @($tree | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) })
             if ($matchesForBlob.Count -ne 1) { throw 'bad blob selection' }
@@ -70,7 +70,14 @@ jobs:
               $all = $all -and $ok
               Write-Output ('UF_EVIDENCE ' + $pair.Key + '=' + $ok.ToString().ToLowerInvariant())
             }
-            if ($process.ExitCode -ne 0 -or -not $all) { throw 'failed verification' }
+            if ($process.ExitCode -ne 0 -or -not $all) {
+              $diagnosticPattern = '\AUF_PRIVATE_PROBE stage=(download|archive_hash|extract|editor|import|fresh_window|cold_window|eat_window|eat_cold_window) class=(setup|start|timeout|nonzero|profile_refused|script_parse|assertion|missing_marker) checkpoint=(none|menu|colony)\z'
+              $diagnostics = @($output | Where-Object { $_ -cmatch $diagnosticPattern })
+              if ($diagnostics.Count -eq 1 -and $diagnostics[0] -cmatch $diagnosticPattern) {
+                Write-Output ('UF_PRIVATE_PROBE stage={0} class={1} checkpoint={2}' -f $Matches[1], $Matches[2], $Matches[3])
+              }
+              throw 'failed verification'
+            }
             Write-Output 'UF_EVIDENCE process=true'
           } catch {
             Write-Output 'UF_EVIDENCE process=false'
