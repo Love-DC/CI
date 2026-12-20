@@ -1,0 +1,92 @@
+name: UF same-save two-days Stage 1 Windows evidence
+on:
+  push:
+    branches: [evidence/uf-two-days-stage-one]
+    paths: [requests/uf-two-days-stage-one.json]
+permissions:
+  contents: read
+concurrency:
+  group: uf-two-days-stage-one
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'Love-DC/CI' && github.event_name == 'push' && github.ref == 'refs/heads/evidence/uf-two-days-stage-one'
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: e80b8479a36d95bfdd5a9a3b152550778bc2dfe1
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Execute fixed private verification and report only booleans
+        shell: pwsh
+        env:
+          UF_EXPECTED_SHA: e80b8479a36d95bfdd5a9a3b152550778bc2dfe1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $stage = 'preflight'
+          $work = $null
+          $ownsArchive = $false
+          try {
+            $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+            $head = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $head -cne $env:UF_EXPECTED_SHA) { throw 'bad checkout' }
+            $tree = @(& git -C $source ls-tree -r HEAD 2>$null)
+            if ($LASTEXITCODE -ne 0) { throw 'bad tree' }
+            $blob = 'd43c40726b69328eade6ab72924b331bc5702376'
+            $prefix = "100644 blob $blob`t"
+            $matchesForBlob = @($tree | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) })
+            if ($matchesForBlob.Count -ne 1) { throw 'bad blob selection' }
+            $relative = $matchesForBlob[0].Substring($prefix.Length)
+            if ($relative -cnotmatch '^[A-Za-z0-9_/-]+\.ps1$' -or $relative.StartsWith('/')) { throw 'bad relative path' }
+            $script = Join-Path $source $relative
+            $onDisk = (& git -C $source hash-object "--path=$relative" -- $script 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $onDisk -cne $blob) { throw 'bad file identity' }
+            $work = Join-Path $env:RUNNER_TEMP ('uf-wrapper-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $work | Out-Null
+            $archive = Join-Path $env:RUNNER_TEMP 'uf-stage-one-godot.zip'
+            if (Test-Path -LiteralPath $archive) { throw 'Unexpected existing archive' }
+            $ownsArchive = $true
+            $stage = 'archive'
+            Invoke-WebRequest 'https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip' -OutFile $archive
+            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953') { throw 'Bad archive identity' }
+            $stdout = Join-Path $work 'out.txt'
+            $stderr = Join-Path $work 'err.txt'
+            $stage = 'probe'
+            $cli = @('-NoProfile','-NonInteractive','-File',('"' + $script + '"'),'-ExpectedSourceSha',$env:UF_EXPECTED_SHA,'-GodotArchive',('"' + $archive + '"'),'-IncludeFirstNight')
+            $process = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -ArgumentList $cli -WorkingDirectory $source -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+            if (-not $process.WaitForExit(1800000)) {
+              try { $process.Kill($true) } catch {}
+              throw 'Probe timeout'
+            }
+            $process.Refresh()
+            $lines = @(Get-Content -LiteralPath $stdout)
+            $expected = @('import','stocked','stocked_cold','eaten','eaten_cold','first_night','bed_checkpoint','first_night_cold','bed_checkpoint_read_only','terminal')
+            $knownFailures = @('import','stocked','stocked_cold','eaten','eaten_cold','first_night','first_night_cold','terminal')
+            $all = $true
+            foreach ($id in $expected) {
+              $ok = 'UF_TWO_DAY {0}=true' -f $id
+              $bad = 'UF_TWO_DAY {0}=false' -f $id
+              $passCount = @($lines | Where-Object { $_ -ceq $ok }).Count
+              $failCount = @($lines | Where-Object { $_ -ceq $bad }).Count
+              if ($passCount -eq 1 -and $failCount -eq 0) {
+                Write-Output ('UF_TWO_DAY {0}=true' -f $id)
+              } else {
+                if ($passCount -eq 0 -and $failCount -eq 1 -and $knownFailures -ccontains $id) {
+                  Write-Output ('UF_TWO_DAY {0}=false' -f $id)
+                }
+                $all = $false
+              }
+            }
+            if ($process.ExitCode -ne 0 -or -not $all) { throw 'Failed verification' }
+          } catch {
+            throw ('UF_TWO_DAY_WRAPPER failed stage=' + $stage)
+          } finally {
+            if ($null -ne $work) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
+            if ($ownsArchive) { Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue }
+          }
