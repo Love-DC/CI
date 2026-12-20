@@ -1,0 +1,80 @@
+name: UF four-phase Windows evidence
+on:
+  push:
+    branches: [evidence/uf-first-meal-four-phases]
+    paths: [requests/uf-first-meal-four-phases.json]
+permissions:
+  contents: read
+concurrency:
+  group: uf-first-meal-four-phases
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'Love-DC/CI' && github.event_name == 'push' && github.ref == 'refs/heads/evidence/uf-first-meal-four-phases'
+    runs-on: windows-2025
+    timeout-minutes: 26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: c842d5e3d6db2957f545dae593e0c74efc99fc9a
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Execute fixed private verification and report only booleans
+        shell: pwsh
+        env:
+          UF_EXPECTED_SHA: c842d5e3d6db2957f545dae593e0c74efc99fc9a
+          UF_VERIFY_INGESTION: 'true'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $stage = 'preflight'
+          $work = $null
+          try {
+            $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+            $head = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $head -cne $env:UF_EXPECTED_SHA) { throw 'bad checkout' }
+            $tree = @(& git -C $source ls-tree -r HEAD 2>$null)
+            if ($LASTEXITCODE -ne 0) { throw 'bad tree' }
+            $blob = '6914057ea58bdd7675ba49f3db74ba41c325e875'
+            $prefix = "100644 blob $blob`t"
+            $matchesForBlob = @($tree | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) })
+            if ($matchesForBlob.Count -ne 1) { throw 'bad blob selection' }
+            $relative = $matchesForBlob[0].Substring($prefix.Length)
+            if ($relative -cnotmatch '^[A-Za-z0-9_/-]+\.ps1$' -or $relative.StartsWith('/')) { throw 'bad relative path' }
+            $script = Join-Path $source $relative
+            $onDisk = (& git -C $source hash-object "--path=$relative" -- $script 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $onDisk -cne $blob) { throw 'bad file identity' }
+            $work = Join-Path $env:RUNNER_TEMP ('uf-wrapper-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $work | Out-Null
+            $stdout = Join-Path $work 'out.txt'
+            $stderr = Join-Path $work 'err.txt'
+            $stage = 'probe'
+            $argsList = @('-NoProfile','-NonInteractive','-File', ('"' + $script + '"'))
+            $process = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -ArgumentList $argsList -WorkingDirectory $source -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+            if (-not $process.WaitForExit(1380000)) {
+              try { $process.Kill($true) } catch {}
+              throw 'probe timeout'
+            }
+            $process.Refresh()
+            $output = @(Get-Content -LiteralPath $stdout)
+            $fixed = [ordered]@{
+              phase_a = 'stocked meal passed'; phase_b = 'cold Continue passed';
+              phase_c = 'cooked meal eaten passed'; phase_d = 'cold Continue after eating passed'
+            }
+            $all = $true
+            foreach ($pair in $fixed.GetEnumerator()) {
+              $ok = @($output | Where-Object { $_ -ceq $pair.Value }).Count -eq 1
+              $all = $all -and $ok
+              Write-Output ('UF_EVIDENCE ' + $pair.Key + '=' + $ok.ToString().ToLowerInvariant())
+            }
+            if ($process.ExitCode -ne 0 -or -not $all) { throw 'failed verification' }
+            Write-Output 'UF_EVIDENCE process=true'
+          } catch {
+            Write-Output 'UF_EVIDENCE process=false'
+            throw ('UF_EVIDENCE failure_stage=' + $stage)
+          } finally {
+            if ($null -ne $work) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
+          }
