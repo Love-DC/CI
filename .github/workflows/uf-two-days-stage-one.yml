@@ -83,6 +83,23 @@ jobs:
                 $all = $false
               }
             }
+            if (@($lines | Where-Object { $_ -ceq 'UF_TWO_DAY eaten=false' }).Count -eq 1 -and
+                @($lines | Where-Object { $_ -ceq 'UF_TWO_DAY eaten=true' }).Count -eq 0) {
+              $mealReasons = @(
+                foreach ($reason in @('launch_failed','timeout','missing_marker','probe_failed','refused','other_exit')) {
+                  $literal = 'UF_FIRST_MEAL_DIAG {0}' -f $reason
+                  foreach ($line in $lines) { if ($line -ceq $literal) { $literal } }
+                }
+              )
+              $mealPhases = @(
+                foreach ($phase in 0..12) {
+                  $literal = 'UF_FIRST_MEAL_LAST_PASS {0}' -f $phase
+                  foreach ($line in $lines) { if ($line -ceq $literal) { $literal } }
+                }
+              )
+              if ($mealReasons.Count -eq 1) { Write-Output $mealReasons[0] }
+              if ($mealPhases.Count -eq 1) { Write-Output $mealPhases[0] }
+            }
             $diagnostics = @()
             foreach ($reason in @('launch_failed','timeout','missing_marker','probe_failed','refused','other_exit')) {
               $diagnostics += 'UF_PREVENTIVE_RESERVE_DIAG {0}' -f $reason
