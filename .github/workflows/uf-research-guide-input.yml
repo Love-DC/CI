@@ -1,0 +1,77 @@
+name: UF research-guide input Windows evidence
+on:
+  push:
+    branches: [evidence/uf-research-guide-input]
+    paths: [requests/uf-research-guide-input.json]
+permissions:
+  contents: read
+concurrency:
+  group: uf-research-guide-input
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'Love-DC/CI' && github.event_name == 'push' && github.ref == 'refs/heads/evidence/uf-research-guide-input'
+    runs-on: windows-2025
+    timeout-minutes: 26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: 6864a2f769dbe3cd749e1259162d407b1a587570
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Execute fixed private verification and report only booleans
+        shell: pwsh
+        env:
+          UF_EXPECTED_SHA: 6864a2f769dbe3cd749e1259162d407b1a587570
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $stage = 'preflight'
+          $work = $null
+          try {
+            $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+            $head = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $head -cne $env:UF_EXPECTED_SHA) { throw 'bad checkout' }
+            $tree = @(& git -C $source ls-tree -r HEAD 2>$null)
+            if ($LASTEXITCODE -ne 0) { throw 'bad tree' }
+            $blob = '8ee1f6a9f3b276ca7c8689e31187f0d32bfa5071'
+            $prefix = "100644 blob $blob`t"
+            $matchesForBlob = @($tree | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) })
+            if ($matchesForBlob.Count -ne 1) { throw 'bad blob selection' }
+            $relative = $matchesForBlob[0].Substring($prefix.Length)
+            if ($relative -cnotmatch '^[A-Za-z0-9_/-]+\.ps1$' -or $relative.StartsWith('/')) { throw 'bad relative path' }
+            $script = Join-Path $source $relative
+            $onDisk = (& git -C $source hash-object "--path=$relative" -- $script 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $onDisk -cne $blob) { throw 'bad file identity' }
+            $work = Join-Path $env:RUNNER_TEMP ('uf-wrapper-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $work | Out-Null
+            $stdout = Join-Path $work 'out.txt'
+            $stderr = Join-Path $work 'err.txt'
+            $stage = 'probe'
+            $argsList = @('-NoProfile','-NonInteractive','-File', ('"' + $script + '"'))
+            $process = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -ArgumentList $argsList -WorkingDirectory $source -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+            if (-not $process.WaitForExit(1380000)) {
+              try { $process.Kill($true) } catch {}
+              throw 'probe timeout'
+            }
+            $process.Refresh()
+            $output = @(Get-Content -LiteralPath $stdout)
+            $passed = @($output | Where-Object { $_ -ceq 'UF_RESEARCH_GUIDE_INPUT result=passed checks=17' })
+            if ($process.ExitCode -eq 0 -and $passed.Count -eq 1) {
+              Write-Output 'UF_RESEARCH_GUIDE_INPUT result=passed checks=17'
+            } else {
+              $failurePattern = '\AUF_RESEARCH_GUIDE_INPUT result=failed stage=(preflight|profile|download|archive_hash|editor|import|window)\z'
+              $notes = @($output | Where-Object { $_ -cmatch $failurePattern })
+              if ($notes.Count -eq 1 -and $notes[0] -cmatch $failurePattern) {
+                Write-Output ('UF_RESEARCH_GUIDE_INPUT result=failed stage={0}' -f $Matches[1])
+              }
+              throw 'failed verification'
+            }
+          } catch {
+            throw ('UF_RESEARCH_GUIDE_WRAPPER failed stage=' + $stage)
+          } finally {
+            if ($null -ne $work) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
+          }
