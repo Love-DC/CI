@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: cadcbb7bf0c64ab5e06feb0726de17df7549a141
+          ref: dac46a5e8a0fe6d477710e336fb19d4dc3ecee38
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
@@ -25,7 +25,7 @@ jobs:
       - name: Execute fixed private verification and report only booleans
         shell: pwsh
         env:
-          UF_EXPECTED_SHA: cadcbb7bf0c64ab5e06feb0726de17df7549a141
+          UF_EXPECTED_SHA: dac46a5e8a0fe6d477710e336fb19d4dc3ecee38
         run: |
           $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
@@ -38,7 +38,7 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or $head -cne $env:UF_EXPECTED_SHA) { throw 'bad checkout' }
             $tree = @(& git -C $source ls-tree -r HEAD 2>$null)
             if ($LASTEXITCODE -ne 0) { throw 'bad tree' }
-            $blob = '14de50b8b9db413b653ca590abbb05cd6e2aa8c1'
+            $blob = 'bf2936fd84962572eb9b651dfde9aff8161f13eb'
             $prefix = "100644 blob $blob`t"
             $matchesForBlob = @($tree | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) })
             if ($matchesForBlob.Count -ne 1) { throw 'bad blob selection' }
@@ -82,6 +82,17 @@ jobs:
                 }
                 $all = $false
               }
+            }
+            $diagnostics = @()
+            foreach ($reason in @('launch_failed','timeout','missing_marker','probe_failed','refused','other_exit')) {
+              $diagnostics += 'UF_PREVENTIVE_RESERVE_DIAG {0}' -f $reason
+            }
+            foreach ($phase in 1..10) {
+              $diagnostics += 'UF_PREVENTIVE_RESERVE_ASSERT phase={0} result=pass' -f $phase
+              $diagnostics += 'UF_PREVENTIVE_RESERVE_ASSERT phase={0} result=assertion' -f $phase
+            }
+            foreach ($known in $diagnostics) {
+              if (@($lines | Where-Object { $_ -ceq $known }).Count -eq 1) { Write-Output $known }
             }
             if ($process.ExitCode -ne 0 -or -not $all) { throw 'Failed verification' }
           } catch {
