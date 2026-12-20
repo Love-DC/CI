@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: f721395426e6760cb7e19a123984e24a2f445cb8
+          ref: e2d58de98512113e7242becd64c645ae4e0623b3
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
@@ -25,7 +25,7 @@ jobs:
       - name: Execute fixed private verification and report only booleans
         shell: pwsh
         env:
-          UF_EXPECTED_SHA: f721395426e6760cb7e19a123984e24a2f445cb8
+          UF_EXPECTED_SHA: e2d58de98512113e7242becd64c645ae4e0623b3
         run: |
           $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
@@ -38,7 +38,7 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or $head -cne $env:UF_EXPECTED_SHA) { throw 'bad checkout' }
             $tree = @(& git -C $source ls-tree -r HEAD 2>$null)
             if ($LASTEXITCODE -ne 0) { throw 'bad tree' }
-            $blob = 'af496c8b61220fa59237de36ef5370fa0b0b850d'
+            $blob = '64c4b9e31b12ac0b2c2746c4e274ffe1a31d0d02'
             $prefix = "100644 blob $blob`t"
             $matchesForBlob = @($tree | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) })
             if ($matchesForBlob.Count -ne 1) { throw 'bad blob selection' }
@@ -94,6 +94,18 @@ jobs:
               $known = 'UF_FIRST_NIGHT_LAST_PASS {0}' -f $ordinal
               if (@($lines | Where-Object { $_ -ceq $known }).Count -eq 1) {
                 Write-Output ('UF_FIRST_NIGHT_LAST_PASS {0}' -f $ordinal)
+              }
+            }
+            foreach ($reason in $reasons) {
+              $known = 'UF_FIRST_MEAL_DIAG {0}' -f $reason
+              if (@($lines | Where-Object { $_ -ceq $known }).Count -eq 1) {
+                Write-Output ('UF_FIRST_MEAL_DIAG {0}' -f $reason)
+              }
+            }
+            foreach ($ordinal in 0..12) {
+              $known = 'UF_FIRST_MEAL_LAST_PASS {0}' -f $ordinal
+              if (@($lines | Where-Object { $_ -ceq $known }).Count -eq 1) {
+                Write-Output ('UF_FIRST_MEAL_LAST_PASS {0}' -f $ordinal)
               }
             }
             if ($process.ExitCode -ne 0 -or -not $all) { throw 'Failed verification' }
