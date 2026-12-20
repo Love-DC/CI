@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: fc96979cfd55d9def4744fd8161db28f03b7843f
+          ref: 169c9b6c61e8dcd0a58724d810c398dce233a96c
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
@@ -25,7 +25,7 @@ jobs:
       - name: Execute fixed private verification and report only booleans
         shell: pwsh
         env:
-          UF_EXPECTED_SHA: fc96979cfd55d9def4744fd8161db28f03b7843f
+          UF_EXPECTED_SHA: 169c9b6c61e8dcd0a58724d810c398dce233a96c
         run: |
           $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
@@ -37,7 +37,7 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or $head -cne $env:UF_EXPECTED_SHA) { throw 'bad checkout' }
             $tree = @(& git -C $source ls-tree -r HEAD 2>$null)
             if ($LASTEXITCODE -ne 0) { throw 'bad tree' }
-            $blob = '06c966a6741942b63d4483b321165a13c2412185'
+            $blob = '8eff8bba5dbdd563e2f9dfbfc00fcae942683348'
             $prefix = "100644 blob $blob`t"
             $matchesForBlob = @($tree | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) })
             if ($matchesForBlob.Count -ne 1) { throw 'bad blob selection' }
@@ -67,6 +67,11 @@ jobs:
               $notes = @($output | Where-Object { $_ -cmatch $failurePattern })
               if ($notes.Count -eq 1 -and $notes[0] -cmatch $failurePattern) {
                 Write-Output ('UF_PRIVATE_BED result=failed stage={0} class={1}' -f $Matches[1], $Matches[2])
+              }
+              $detailPattern = '\AUF_PRIVATE_BED_DETAIL reason=(profile_refused|script_parse|assertion|incomplete|unknown) passed=([0-9]|1[0-9]|2[0-4]) total=([0-9]|1[0-9]|2[0-4]) first_failed=([0-9]|1[0-9]|2[0-4])\z'
+              $details = @($output | Where-Object { $_ -cmatch $detailPattern })
+              if ($details.Count -eq 1 -and $details[0] -cmatch $detailPattern) {
+                Write-Output ('UF_PRIVATE_BED_DETAIL reason={0} passed={1} total={2} first_failed={3}' -f $Matches[1], $Matches[2], $Matches[3], $Matches[4])
               }
               throw 'failed verification'
             }
