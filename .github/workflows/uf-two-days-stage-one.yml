@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: dac46a5e8a0fe6d477710e336fb19d4dc3ecee38
+          ref: fff6854617d832ee1f3342e729273c014d0a23fa
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
@@ -25,7 +25,7 @@ jobs:
       - name: Execute fixed private verification and report only booleans
         shell: pwsh
         env:
-          UF_EXPECTED_SHA: dac46a5e8a0fe6d477710e336fb19d4dc3ecee38
+          UF_EXPECTED_SHA: fff6854617d832ee1f3342e729273c014d0a23fa
         run: |
           $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
@@ -38,7 +38,7 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or $head -cne $env:UF_EXPECTED_SHA) { throw 'bad checkout' }
             $tree = @(& git -C $source ls-tree -r HEAD 2>$null)
             if ($LASTEXITCODE -ne 0) { throw 'bad tree' }
-            $blob = 'bf2936fd84962572eb9b651dfde9aff8161f13eb'
+            $blob = '5e9650be1d996dd54eafc75b9e80ea187b32931c'
             $prefix = "100644 blob $blob`t"
             $matchesForBlob = @($tree | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) })
             if ($matchesForBlob.Count -ne 1) { throw 'bad blob selection' }
@@ -93,6 +93,21 @@ jobs:
             }
             foreach ($known in $diagnostics) {
               if (@($lines | Where-Object { $_ -ceq $known }).Count -eq 1) { Write-Output $known }
+            }
+            $pointer = 'UF_PREVENTIVE_DIAG phase=4 result=pointer'
+            $noSite = 'UF_PREVENTIVE_DIAG phase=4 result=no_site'
+            $pointerCount = @($lines | Where-Object { $_ -ceq $pointer }).Count
+            $noSiteCount = @($lines | Where-Object { $_ -ceq $noSite }).Count
+            if ($pointerCount -eq 1 -and $noSiteCount -eq 0) { Write-Output $pointer }
+            if ($pointerCount -eq 0 -and $noSiteCount -eq 1) { Write-Output $noSite }
+            $reserveNoSite = 'UF_TWO_DAY preventive_reserve=no_site_observed'
+            $terminalNoSite = 'UF_TWO_DAY terminal=no_site_observed'
+            if ($process.ExitCode -eq 4 -and
+                @($lines | Where-Object { $_ -ceq $reserveNoSite }).Count -eq 1 -and
+                @($lines | Where-Object { $_ -ceq $terminalNoSite }).Count -eq 1 -and
+                @($lines | Where-Object { $_ -ceq 'UF_TWO_DAY preventive_reserve=true' -or $_ -ceq 'UF_TWO_DAY terminal=true' }).Count -eq 0) {
+              Write-Output $reserveNoSite
+              Write-Output $terminalNoSite
             }
             if ($process.ExitCode -ne 0 -or -not $all) { throw 'Failed verification' }
           } catch {
