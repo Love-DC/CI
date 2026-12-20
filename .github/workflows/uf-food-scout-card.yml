@@ -1,0 +1,68 @@
+name: UF food-scout-card Windows evidence
+on:
+  push:
+    branches: [evidence/uf-food-scout-card]
+    paths: [requests/uf-food-scout-card.json]
+permissions:
+  contents: read
+concurrency:
+  group: uf-food-scout-card
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'Love-DC/CI' && github.event_name == 'push' && github.ref == 'refs/heads/evidence/uf-food-scout-card'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: 2975300c8547413a32680057f15adaea9039b5e4
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check exact native witness and report only success
+        shell: pwsh
+        env:
+          UF_EXPECTED_SHA: 2975300c8547413a32680057f15adaea9039b5e4
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = $null
+          try {
+            $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+            $head = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $head -cne $env:UF_EXPECTED_SHA) { throw 'checkout' }
+            $tree = @(& git -C $source ls-tree -r HEAD 2>$null)
+            if ($LASTEXITCODE -ne 0) { throw 'tree' }
+            $blob = 'a4df8651f83399a1b46a5d85e1010dd81f32b215'
+            $prefix = "100644 blob $blob" + [char]9
+            $entries = @($tree | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) })
+            if ($entries.Count -ne 1) { throw 'blob' }
+            $relative = $entries[0].Substring($prefix.Length)
+            if ($relative -cnotmatch '^tools/[A-Za-z0-9_-]+\.ps1$') { throw 'path' }
+            $script = Join-Path $source $relative
+            $actual = (& git -C $source hash-object "--path=$relative" -- $script 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne $blob) { throw 'content' }
+            $work = Join-Path $env:RUNNER_TEMP ('uf-food-scout-wrapper-' + [Guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $work | Out-Null
+            $stdout = Join-Path $work 'stdout.txt'
+            $stderr = Join-Path $work 'stderr.txt'
+            $cli = @('-NoProfile','-NonInteractive','-File',('"' + $script + '"'))
+            $process = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -ArgumentList $cli -WorkingDirectory $source -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+            if (-not $process.WaitForExit(600000)) {
+              try { $process.Kill($true) } catch {}
+              throw 'timeout'
+            }
+            $process.Refresh()
+            if ($process.ExitCode -ne 0) { throw 'child' }
+            $ok = 'UF_PRIVATE_FOOD_SCOUT_CARD result=passed checks=4'
+            if (@(Get-Content -LiteralPath $stdout | Where-Object { $_ -ceq $ok }).Count -ne 1) { throw 'marker' }
+            Write-Output 'UF_PRIVATE_FOOD_SCOUT_CARD result=passed checks=4'
+          } catch {
+            throw 'Fixed food-scout-card verification did not complete.'
+          } finally {
+            if ($work -and (Test-Path -LiteralPath $work -PathType Container)) {
+              Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
