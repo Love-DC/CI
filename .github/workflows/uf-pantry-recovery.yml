@@ -60,7 +60,7 @@ jobs:
             $process.Refresh()
             $output = @(Get-Content -LiteralPath $stdout)
             $steps = [ordered]@{ import=0; replenish=12; cold_continue=4 }
-            $failurePattern = '\AUF_PANTRY_RECOVERY_CHAIN phase=(download|archive_hash|extract|import|replenish|cold_continue) passed=false class=(setup|start|timeout|assertion_or_exit|profile_refused|parse_error|marker_mismatch) checks=0\z'
+            $failurePattern = '\AUF_PANTRY_RECOVERY phase=(download|archive_hash|extract|import|replenish|cold_continue) passed=false class=(setup|start|timeout|assertion_or_exit|profile_refused|parse_error|marker_mismatch) checks=0\z'
             $failureByStage = @{}
             foreach ($line in ($output | Where-Object { $_ -cmatch $failurePattern })) {
               if ($line -cmatch $failurePattern) {
@@ -75,7 +75,8 @@ jobs:
             $all = $true
             foreach ($pair in $steps.GetEnumerator()) {
               $marker = 'UF_PANTRY_RECOVERY_CHAIN phase={0} passed=true class=ok checks={1}' -f $pair.Key, $pair.Value
-              $seen = @($output | Where-Object { $_ -ceq $marker }).Count
+              $sourceMarker = 'UF_PANTRY_RECOVERY phase={0} passed=true class=ok checks={1}' -f $pair.Key, $pair.Value
+              $seen = @($output | Where-Object { $_ -ceq $sourceMarker }).Count
               if ($seen -eq 1 -and -not $failureByStage.ContainsKey($pair.Key)) {
                 Write-Output $marker
               } else {
