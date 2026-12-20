@@ -1,0 +1,77 @@
+name: UF first-night Windows evidence
+on:
+  push:
+    branches: [evidence/uf-first-night-bed]
+    paths: [requests/uf-first-night-bed.json]
+permissions:
+  contents: read
+concurrency:
+  group: uf-first-night-bed
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'Love-DC/CI' && github.event_name == 'push' && github.ref == 'refs/heads/evidence/uf-first-night-bed'
+    runs-on: windows-2025
+    timeout-minutes: 26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: fc96979cfd55d9def4744fd8161db28f03b7843f
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Execute fixed private verification and report only booleans
+        shell: pwsh
+        env:
+          UF_EXPECTED_SHA: fc96979cfd55d9def4744fd8161db28f03b7843f
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $stage = 'preflight'
+          $work = $null
+          try {
+            $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+            $head = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $head -cne $env:UF_EXPECTED_SHA) { throw 'bad checkout' }
+            $tree = @(& git -C $source ls-tree -r HEAD 2>$null)
+            if ($LASTEXITCODE -ne 0) { throw 'bad tree' }
+            $blob = '06c966a6741942b63d4483b321165a13c2412185'
+            $prefix = "100644 blob $blob`t"
+            $matchesForBlob = @($tree | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) })
+            if ($matchesForBlob.Count -ne 1) { throw 'bad blob selection' }
+            $relative = $matchesForBlob[0].Substring($prefix.Length)
+            if ($relative -cnotmatch '^[A-Za-z0-9_/-]+\.ps1$' -or $relative.StartsWith('/')) { throw 'bad relative path' }
+            $script = Join-Path $source $relative
+            $onDisk = (& git -C $source hash-object "--path=$relative" -- $script 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $onDisk -cne $blob) { throw 'bad file identity' }
+            $work = Join-Path $env:RUNNER_TEMP ('uf-wrapper-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $work | Out-Null
+            $stdout = Join-Path $work 'out.txt'
+            $stderr = Join-Path $work 'err.txt'
+            $stage = 'probe'
+            $argsList = @('-NoProfile','-NonInteractive','-File', ('"' + $script + '"'))
+            $process = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -ArgumentList $argsList -WorkingDirectory $source -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+            if (-not $process.WaitForExit(1380000)) {
+              try { $process.Kill($true) } catch {}
+              throw 'probe timeout'
+            }
+            $process.Refresh()
+            $output = @(Get-Content -LiteralPath $stdout)
+            $passed = @($output | Where-Object { $_ -ceq 'UF_PRIVATE_BED result=passed checks=23' })
+            if ($process.ExitCode -eq 0 -and $passed.Count -eq 1) {
+              Write-Output 'UF_PRIVATE_BED result=passed checks=23'
+            } else {
+              $failurePattern = '\AUF_PRIVATE_BED result=failed stage=(guard|profile|download|archive_hash|editor|import|bed_window) class=(refused|setup|start|timeout|nonzero|missing_marker)\z'
+              $notes = @($output | Where-Object { $_ -cmatch $failurePattern })
+              if ($notes.Count -eq 1 -and $notes[0] -cmatch $failurePattern) {
+                Write-Output ('UF_PRIVATE_BED result=failed stage={0} class={1}' -f $Matches[1], $Matches[2])
+              }
+              throw 'failed verification'
+            }
+          } catch {
+            throw ('UF_BED_WRAPPER failed stage=' + $stage)
+          } finally {
+            if ($null -ne $work) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
+          }
