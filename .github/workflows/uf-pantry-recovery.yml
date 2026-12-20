@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: 9151abcf75e8a8badb5e43a124144313604ef347
+          ref: e89b163c825b4d3025e630582c67521b0c35e7dc
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
@@ -25,7 +25,7 @@ jobs:
       - name: Execute fixed private verification and report only booleans
         shell: pwsh
         env:
-          UF_EXPECTED_SHA: 9151abcf75e8a8badb5e43a124144313604ef347
+          UF_EXPECTED_SHA: e89b163c825b4d3025e630582c67521b0c35e7dc
         run: |
           $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
@@ -37,7 +37,7 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or $head -cne $env:UF_EXPECTED_SHA) { throw 'bad checkout' }
             $tree = @(& git -C $source ls-tree -r HEAD 2>$null)
             if ($LASTEXITCODE -ne 0) { throw 'bad tree' }
-            $blob = '98f6aa9c581f608de21c22deac78f708755ab57b'
+            $blob = '139ca82923cc0a71b8f0ec6ba67193a226844434'
             $prefix = "100644 blob $blob`t"
             $matchesForBlob = @($tree | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) })
             if ($matchesForBlob.Count -ne 1) { throw 'bad blob selection' }
@@ -88,7 +88,14 @@ jobs:
                 Write-Output ('UF_PANTRY_RECOVERY_CHAIN phase={0} passed=false class={1} checks=0' -f $kind, $failureByStage[$kind])
               }
             }
-            if ($process.ExitCode -ne 0 -or -not $all -or $failureByStage.Count -ne 0) { throw 'failed verification' }
+            if ($process.ExitCode -ne 0 -or -not $all -or $failureByStage.Count -ne 0) {
+              $detailPattern = '\AUF_PANTRY_RECOVERY_DETAIL phase=(replenish|cold_continue) checkpoint=(empty_pantry|first_rescue|second_harvest|deposit|save|finalize|cold) status=(assertion|incomplete|protocol|process_or_marker) first=([0-9]|1[0-2])\z'
+              $details = @($output | Where-Object { $_ -cmatch $detailPattern } | Sort-Object -Unique -CaseSensitive)
+              if ($details.Count -eq 1 -and $details[0] -cmatch $detailPattern) {
+                Write-Output ('UF_PANTRY_RECOVERY_DETAIL phase={0} checkpoint={1} status={2} first={3}' -f $Matches[1], $Matches[2], $Matches[3], $Matches[4])
+              }
+              throw 'failed verification'
+            }
             Write-Output 'UF_PANTRY_RECOVERY_CHAIN process=true'
           } catch {
             throw ('UF_PANTRY_RECOVERY_WRAPPER failed stage=' + $stage)
