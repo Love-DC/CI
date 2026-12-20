@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: 169c9b6c61e8dcd0a58724d810c398dce233a96c
+          ref: 96a2a36b0708ea53e26e495c04bc1512c703ea71
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
@@ -25,7 +25,7 @@ jobs:
       - name: Execute fixed private verification and report only booleans
         shell: pwsh
         env:
-          UF_EXPECTED_SHA: 169c9b6c61e8dcd0a58724d810c398dce233a96c
+          UF_EXPECTED_SHA: 96a2a36b0708ea53e26e495c04bc1512c703ea71
         run: |
           $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
@@ -37,7 +37,7 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or $head -cne $env:UF_EXPECTED_SHA) { throw 'bad checkout' }
             $tree = @(& git -C $source ls-tree -r HEAD 2>$null)
             if ($LASTEXITCODE -ne 0) { throw 'bad tree' }
-            $blob = '8eff8bba5dbdd563e2f9dfbfc00fcae942683348'
+            $blob = 'b90651f20cebe7d7412f893abedc58ad8d629905'
             $prefix = "100644 blob $blob`t"
             $matchesForBlob = @($tree | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) })
             if ($matchesForBlob.Count -ne 1) { throw 'bad blob selection' }
@@ -72,6 +72,11 @@ jobs:
               $details = @($output | Where-Object { $_ -cmatch $detailPattern })
               if ($details.Count -eq 1 -and $details[0] -cmatch $detailPattern) {
                 Write-Output ('UF_PRIVATE_BED_DETAIL reason={0} passed={1} total={2} first_failed={3}' -f $Matches[1], $Matches[2], $Matches[3], $Matches[4])
+              }
+              $parsePattern = '\AUF_PRIVATE_BED_PARSE fixture_line=([1-9]|[1-9][0-9]|[12][0-9][0-9]|300)\z'
+              $parseNotes = @($output | Where-Object { $_ -cmatch $parsePattern })
+              if ($parseNotes.Count -eq 1 -and $parseNotes[0] -cmatch $parsePattern) {
+                Write-Output ('UF_PRIVATE_BED_PARSE fixture_line={0}' -f $Matches[1])
               }
               throw 'failed verification'
             }
