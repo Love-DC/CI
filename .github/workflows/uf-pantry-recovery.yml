@@ -1,0 +1,96 @@
+name: UF pantry recovery Windows evidence
+on:
+  push:
+    branches: [evidence/uf-pantry-recovery]
+    paths: [requests/uf-pantry-recovery.json]
+permissions:
+  contents: read
+concurrency:
+  group: uf-pantry-recovery
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'Love-DC/CI' && github.event_name == 'push' && github.ref == 'refs/heads/evidence/uf-pantry-recovery'
+    runs-on: windows-2025
+    timeout-minutes: 26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Love-DC/Unbroken-Frontier
+          ref: 9151abcf75e8a8badb5e43a124144313604ef347
+          token: ${{ secrets.UF_SOURCE_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Execute fixed private verification and report only booleans
+        shell: pwsh
+        env:
+          UF_EXPECTED_SHA: 9151abcf75e8a8badb5e43a124144313604ef347
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $stage = 'preflight'
+          $work = $null
+          try {
+            $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+            $head = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $head -cne $env:UF_EXPECTED_SHA) { throw 'bad checkout' }
+            $tree = @(& git -C $source ls-tree -r HEAD 2>$null)
+            if ($LASTEXITCODE -ne 0) { throw 'bad tree' }
+            $blob = '98f6aa9c581f608de21c22deac78f708755ab57b'
+            $prefix = "100644 blob $blob`t"
+            $matchesForBlob = @($tree | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) })
+            if ($matchesForBlob.Count -ne 1) { throw 'bad blob selection' }
+            $relative = $matchesForBlob[0].Substring($prefix.Length)
+            if ($relative -cnotmatch '^[A-Za-z0-9_/-]+\.ps1$' -or $relative.StartsWith('/')) { throw 'bad relative path' }
+            $script = Join-Path $source $relative
+            $onDisk = (& git -C $source hash-object "--path=$relative" -- $script 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $onDisk -cne $blob) { throw 'bad file identity' }
+            $work = Join-Path $env:RUNNER_TEMP ('uf-wrapper-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $work | Out-Null
+            $stdout = Join-Path $work 'out.txt'
+            $stderr = Join-Path $work 'err.txt'
+            $stage = 'probe'
+            $argsList = @('-NoProfile','-NonInteractive','-File', ('"' + $script + '"'))
+            $process = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -ArgumentList $argsList -WorkingDirectory $source -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+            if (-not $process.WaitForExit(1380000)) {
+              try { $process.Kill($true) } catch {}
+              throw 'probe timeout'
+            }
+            $process.Refresh()
+            $output = @(Get-Content -LiteralPath $stdout)
+            $steps = [ordered]@{ import=0; replenish=12; cold_continue=4 }
+            $failurePattern = '\AUF_PANTRY_RECOVERY_CHAIN phase=(download|archive_hash|extract|import|replenish|cold_continue) passed=false class=(setup|start|timeout|assertion_or_exit|profile_refused|parse_error|marker_mismatch) checks=0\z'
+            $failureByStage = @{}
+            foreach ($line in ($output | Where-Object { $_ -cmatch $failurePattern })) {
+              if ($line -cmatch $failurePattern) {
+                $failedStage = $Matches[1]
+                if ($failureByStage.ContainsKey($failedStage)) {
+                  $failureByStage[$failedStage] = $null
+                } else {
+                  $failureByStage[$failedStage] = $Matches[2]
+                }
+              }
+            }
+            $all = $true
+            foreach ($pair in $steps.GetEnumerator()) {
+              $marker = 'UF_PANTRY_RECOVERY_CHAIN phase={0} passed=true class=ok checks={1}' -f $pair.Key, $pair.Value
+              $seen = @($output | Where-Object { $_ -ceq $marker }).Count
+              if ($seen -eq 1 -and -not $failureByStage.ContainsKey($pair.Key)) {
+                Write-Output $marker
+              } else {
+                $all = $false
+              }
+            }
+            foreach ($kind in @('download','archive_hash','extract','import','replenish','cold_continue')) {
+              if ($failureByStage.ContainsKey($kind) -and $null -ne $failureByStage[$kind]) {
+                Write-Output ('UF_PANTRY_RECOVERY_CHAIN phase={0} passed=false class={1} checks=0' -f $kind, $failureByStage[$kind])
+              }
+            }
+            if ($process.ExitCode -ne 0 -or -not $all -or $failureByStage.Count -ne 0) { throw 'failed verification' }
+            Write-Output 'UF_PANTRY_RECOVERY_CHAIN process=true'
+          } catch {
+            throw ('UF_PANTRY_RECOVERY_WRAPPER failed stage=' + $stage)
+          } finally {
+            if ($null -ne $work) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
+          }
