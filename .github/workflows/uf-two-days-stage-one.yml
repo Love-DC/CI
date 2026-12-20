@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: b17f1a19462bc36c408c0a9dd572185004eb5941
+          ref: e244fca12f9329ed35d7ecb8dca8c2d80a1518da
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
@@ -25,7 +25,7 @@ jobs:
       - name: Execute fixed private verification and report only booleans
         shell: pwsh
         env:
-          UF_EXPECTED_SHA: b17f1a19462bc36c408c0a9dd572185004eb5941
+          UF_EXPECTED_SHA: e244fca12f9329ed35d7ecb8dca8c2d80a1518da
         run: |
           $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
