@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: 6ce0f8d8da08003c79987b12491a5d6934d355cf
+          ref: 0056361aa475f6baced3197086cd7e034ce17f45
           path: source
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           persist-credentials: false
@@ -27,9 +27,9 @@ jobs:
           $stage = 'source_identity'
           try {
             $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne '6ce0f8d8da08003c79987b12491a5d6934d355cf') { throw 'source mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '0056361aa475f6baced3197086cd7e034ce17f45') { throw 'source mismatch' }
             $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_named_berry_sow.gd' 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne '3802537b1d4b09dfc3c7f1511a32ab8b10b38963') { throw 'probe mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'f1396a070fae704419598dd71017a30c101e7a25') { throw 'probe mismatch' }
             $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/finite_test_profile_guard.gd' 2>$null | Out-String).Trim()
             if ($LASTEXITCODE -ne 0 -or $actual -cne 'e6ca46d5845c2e8ce32bb977484e666ededf4e4e') { throw 'guard mismatch' }
             $stage = 'engine_identity'
@@ -83,7 +83,7 @@ jobs:
             $env:APPDATA = $profile
             $env:LOCALAPPDATA = $profile
             $env:UF_CI_ISOLATED_PROFILE = $profile
-            $windowArgs = @('--audio-driver', 'Dummy', '--fixed-fps', '60', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', 'res://scripts/dev/test_named_berry_sow.gd', '--', '--uf-sow-under-visible-resident')
+            $windowArgs = @('--audio-driver', 'Dummy', '--fixed-fps', '60', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', 'res://scripts/dev/test_named_berry_sow.gd', '--', '--uf-farm-pointer-matrix')
             function Assert-Window($Result, [int]$Expected) {
               if ($Result.TimedOut -or $Result.Code -ne 0) { throw 'window process failed' }
               if (@($Result.Lines | Where-Object { $_ -match $errorPattern -or $_ -match '^(?:ERROR|SCRIPT ERROR|Parse Error):' }).Count -ne 0) { throw 'window probe reported errors or skipped' }
@@ -93,11 +93,11 @@ jobs:
             }
             $stage = 'new'
             $new = Invoke-WindowProcess 'new' $windowArgs 180000
-            $count = [Math]::Min(6, @($new.Lines | Where-Object { $_ -cmatch '^NAMED_SOW PASS ' }).Count)
+            $count = [Math]::Min(9, @($new.Lines | Where-Object { $_ -cmatch '^NAMED_SOW PASS ' }).Count)
             $state = if ($new.TimedOut) { 'timeout' } elseif ($new.Code -eq 2) { 'exit_two' } elseif ($new.Code -ne 0) { 'exit_nonzero' } else { 'exit_zero' }
-            Write-Output ('UF_NAMED_SOW_PROGRESS passed={0}/6 engine={1}' -f $count, $state)
-            Assert-Window $new 6
-            Write-Output 'UF_NAMED_SOW_WINDOWS new=6/6'
+            Write-Output ('UF_NAMED_SOW_PROGRESS passed={0}/9 engine={1}' -f $count, $state)
+            Assert-Window $new 9
+            Write-Output 'UF_NAMED_SOW_WINDOWS new=9/9'
           } catch {
             Write-Output "UF_NAMED_SOW_WINDOWS failed_stage=$stage"
             exit 1
