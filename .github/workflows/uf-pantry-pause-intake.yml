@@ -83,25 +83,25 @@ jobs:
             $env:APPDATA = $profile
             $env:LOCALAPPDATA = $profile
             $env:UF_CI_ISOLATED_PROFILE = $profile
-            $windowArgs = @('--audio-driver', 'Dummy', '--fixed-fps', '60', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', 'res://scripts/dev/test_pantry_pause_intake_window.gd', '--', '--uf-food-bin-locator')
+            $windowArgs = @('--audio-driver', 'Dummy', '--fixed-fps', '60', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', 'res://scripts/dev/test_pantry_pause_intake_window.gd')
             $stage = 'window'
             $res = Invoke-WindowProcess 'window' $windowArgs 180000
             $state = if ($res.TimedOut) { 'timeout' } elseif ($res.Code -eq 2) { 'exit_two' } elseif ($res.Code -eq 0) { 'exit_zero' } else { 'exit_nonzero' }
             Write-Output ('UF_NATIVE_WINDOW engine={0}' -f $state)
-            $count = [Math]::Min(4, @($res.Lines | Where-Object { $_ -cmatch '^PANTRY_PAUSE_INTAKE PASS ' }).Count)
-            Write-Output ('UF_NATIVE_WINDOW progress={0}/4' -f $count)
+            $count = [Math]::Min(5, @($res.Lines | Where-Object { $_ -cmatch '^PANTRY_PAUSE_INTAKE PASS ' }).Count)
+            Write-Output ('UF_NATIVE_WINDOW progress={0}/5' -f $count)
             $scriptErrors = [Math]::Min(99, @($res.Lines | Where-Object { $_ -match $errorPattern }).Count)
-            $summaries = @($res.Lines | Where-Object { $_ -cmatch '^UF_FOOD_BIN_LOCATOR passed=[0-4] total=[0-4]$' })
+            $summaries = @($res.Lines | Where-Object { $_ -cmatch '^UF_PANTRY_PAUSE_INTAKE passed=[0-5] total=[0-5]$' })
             $attempted = 'not_reported'
-            if ($summaries.Count -eq 1 -and $summaries[0] -cmatch '^UF_FOOD_BIN_LOCATOR passed=([0-4]) total=([0-4])$') {
+            if ($summaries.Count -eq 1 -and $summaries[0] -cmatch '^UF_PANTRY_PAUSE_INTAKE passed=([0-5]) total=([0-5])$') {
               if ([int]$Matches[1] -eq $count -and [int]$Matches[2] -ge $count) { $attempted = [string][int]$Matches[2] }
             }
             $guard = if ($res.Code -eq 2 -and !$res.TimedOut -and $count -eq 0 -and $attempted -eq 'not_reported' -and $scriptErrors -eq 0) { 'refused' } else { 'not_indicated' }
             Write-Output ('UF_NATIVE_WINDOW attempted={0} error_lines={1} guard={2}' -f $attempted,$scriptErrors,$guard)
             if ($res.TimedOut -or $res.Code -ne 0) { throw 'window process failed' }
             if (@($res.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'unexpected probe errors' }
-            if (@($res.Lines | Where-Object { $_ -ceq 'UF_FOOD_BIN_LOCATOR passed=4 total=4' }).Count -ne 1) { throw 'missing exact outcome' }
-            if (@($res.Lines | Where-Object { $_ -cmatch '^PANTRY_PAUSE_INTAKE PASS ' }).Count -ne 4) { throw 'wrong assertion count' }
+            if (@($res.Lines | Where-Object { $_ -ceq 'UF_PANTRY_PAUSE_INTAKE passed=5 total=5' }).Count -ne 1) { throw 'missing exact outcome' }
+            if (@($res.Lines | Where-Object { $_ -cmatch '^PANTRY_PAUSE_INTAKE PASS ' }).Count -ne 5) { throw 'wrong assertion count' }
             Write-Output 'UF_NATIVE_WINDOW checks=5/5'
           } catch {
             Write-Output "UF_NATIVE_WINDOW failed_stage=$stage"
