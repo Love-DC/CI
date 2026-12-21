@@ -132,7 +132,6 @@ jobs:
           }
   tactical-release-startup:
     if: ${{ false }}
-    if: ${{ false }}
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
