@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: 9dfa577eb62a5d110bbce592cff3a54410d931f4
+          ref: b24c7c5e8b26b6ce562e7c31236d2b83227a084d
           path: source
           fetch-depth: 2
           token: ${{ secrets.UF_SOURCE_TOKEN }}
@@ -28,9 +28,9 @@ jobs:
           $stage = 'source_identity'
           try {
             $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne '9dfa577eb62a5d110bbce592cff3a54410d931f4') { throw 'source mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne 'b24c7c5e8b26b6ce562e7c31236d2b83227a084d') { throw 'source mismatch' }
             $parent = (& git -C $source rev-parse 'HEAD^' 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $parent -cne 'f83329562fba2a3bf1d11ebed68e20b9ac9ce327') { throw 'parent product identity mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $parent -cne '7a841945bc67bf4f456d5ba0ebe8fe70f08280c2') { throw 'parent product identity mismatch' }
             $candidate = $source
             $stage = 'engine_identity'
             $work = Join-Path $env:RUNNER_TEMP ('uf-native-evidence-' + [guid]::NewGuid().ToString('N'))
@@ -86,14 +86,10 @@ jobs:
             $env:LOCALAPPDATA = $profile
             $env:UF_CI_ISOLATED_PROFILE = $profile
             $projectArg = '"' + (Join-Path $source 'godot') + '"'
-            $windowArgs = @('--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', 'res://scripts/dev/test_group_walk_queue_window.gd', '--', '--uf-group-walk-queue')
+            $windowArgs = @('--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', 'res://scripts/dev/test_group_walk_queue_window.gd', '--', '--uf-group-walk-queue', '--undo-last-waypoint')
             $res = Invoke-WindowProcess 'mouse-batch-single' $windowArgs 135000
-            $res.Lines | Where-Object { $_ -cmatch '^(?:UF_GROUP_WALK_QUEUE (?:passed=[0-5] total=[0-5]|(?:PASS|FAIL) [A-Za-z0-9 +''\-]{1,125})|UF_GROUP_WALK_QUEUE_SETUP stage=[0-6])$' } | Write-Output
+            $res.Lines | Where-Object { $_ -cmatch '^(?:UF_GROUP_WALK_QUEUE (?:passed=[0-5] total=[0-5])|UF_GROUP_WALK_QUEUE_SETUP stage=[0-6])$' } | Write-Output
             $fail = @($res.Lines | Where-Object { $_ -match $errorPattern })
-            foreach ($line in $res.Lines) {
-              if ($line -cmatch 'res://scripts/dev/test_group_walk_queue_window\.gd:([0-9]{1,4})') { Write-Output ('UF_GROUP_WALK_QUEUE test_line={0}' -f [int]$Matches[1]) }
-              if ($line -cmatch 'res://scripts/dev/colony_exploration\.gd:([0-9]{1,5})') { Write-Output ('UF_GROUP_WALK_QUEUE product_line={0}' -f [int]$Matches[1]) }
-            }
             if ($res.TimedOut -or $res.Code -ne 0 -or $fail.Count -ne 0 -or
                 @($res.Lines | Where-Object { $_ -ceq 'UF_GROUP_WALK_QUEUE passed=5 total=5' }).Count -ne 1) { throw 'mouse batch fixture was not validated' }
           } catch {
