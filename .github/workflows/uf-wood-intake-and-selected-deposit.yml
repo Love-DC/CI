@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: b46aacd7389ca154af6ffa0e19d55c6171663bca
+          ref: 769403a08db6a758af811e581f417c40fb1b1552
           path: source
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           persist-credentials: false
@@ -27,7 +27,7 @@ jobs:
           $stage = 'source_identity'
           try {
             $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne 'b46aacd7389ca154af6ffa0e19d55c6171663bca') { throw 'source mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '769403a08db6a758af811e581f417c40fb1b1552') { throw 'source mismatch' }
             $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_wood_storage_intake.gd' 2>$null | Out-String).Trim()
             if ($LASTEXITCODE -ne 0 -or $actual -cne 'aab0f57965c0bee6b0820c51abe0c080f891a5d6') { throw 'probe mismatch' }
             $stage = 'engine_identity'
@@ -131,7 +131,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: b46aacd7389ca154af6ffa0e19d55c6171663bca
+          ref: 769403a08db6a758af811e581f417c40fb1b1552
           path: source
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           persist-credentials: false
@@ -145,7 +145,7 @@ jobs:
           $stage = 'source_identity'
           try {
             $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne 'b46aacd7389ca154af6ffa0e19d55c6171663bca') { throw 'source mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '769403a08db6a758af811e581f417c40fb1b1552') { throw 'source mismatch' }
             $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_named_wood_deposit.gd' 2>$null | Out-String).Trim()
             if ($LASTEXITCODE -ne 0 -or $actual -cne '7d3f9afad256cfa444fd65b43391c6573e8d3ea4') { throw 'probe mismatch' }
             $stage = 'engine_identity'
