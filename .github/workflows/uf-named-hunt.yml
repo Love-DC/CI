@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: ea5f4d5e8ea2e3e43761c5ca85ad3f398141dc49
+          ref: 7f25210b13509269fbe6f7cde6242edd1c1f1b94
           path: source
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           persist-credentials: false
@@ -27,9 +27,9 @@ jobs:
           $stage = 'source_identity'
           try {
             $actual = (& git -C $source rev-parse HEAD 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne 'ea5f4d5e8ea2e3e43761c5ca85ad3f398141dc49') { throw 'source mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '7f25210b13509269fbe6f7cde6242edd1c1f1b94') { throw 'source mismatch' }
             $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/test_named_wildlife_hunt_window.gd' 2>$null | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or $actual -cne '9c3f7df94ddc1107119d2e663e9c1f02f0dc3951') { throw 'probe mismatch' }
+            if ($LASTEXITCODE -ne 0 -or $actual -cne '852e84aa4cb3e47972f53ca8ca57d7125b3cb2ce') { throw 'probe mismatch' }
             $actual = (& git -C $source rev-parse 'HEAD:godot/scripts/dev/finite_test_profile_guard.gd' 2>$null | Out-String).Trim()
             if ($LASTEXITCODE -ne 0 -or $actual -cne 'e6ca46d5845c2e8ce32bb977484e666ededf4e4e') { throw 'guard mismatch' }
             $stage = 'engine_identity'
@@ -76,6 +76,39 @@ jobs:
               $import = Invoke-WindowProcess 'import-translation-bootstrap' $importArgs 300000
               if ($import.Code -ne 0 -or @($import.Lines | Where-Object { $_ -match $errorPattern }).Count -ne 0) { throw 'failed translation bootstrap import' }
             }
+            $stage = 'ledger'
+            $ledgerArgs = @('--headless', '--path', $projectArg, '--script', 'res://scripts/dev/test_hunt_ledger.gd')
+            $ledger = Invoke-WindowProcess 'ledger' $ledgerArgs 60000
+            $ledgerErrors = @($ledger.Lines | Where-Object { $_ -match $errorPattern }).Count
+            $ledgerExact = @($ledger.Lines | Where-Object { $_ -ceq 'UF_HUNT_LEDGER stale=1 exact=1 once=1 refuse=1' }).Count -eq 1
+            Write-Output ('UF_HUNT_LEDGER exact={0} errors={1}' -f [int]$ledgerExact,[Math]::Min(99,$ledgerErrors))
+            if (!$ledgerExact -or $ledgerErrors -ne 0) {
+              foreach ($line in @($ledger.Lines | Where-Object { $_ -cmatch '^\s*(?:SCRIPT ERROR|ERROR|Parse Error|Compile Error|at[: ])' } | Select-Object -First 20)) {
+                $category = 'other'
+                if ($line -match 'Could not resolve|Could not preload|Could not find type') { $category = 'missing_ref' }
+                elseif ($line -match 'Cannot infer') { $category = 'inference' }
+                elseif ($line -match 'Function .*not found|Cannot find member') { $category = 'missing_member' }
+                elseif ($line -match 'Warning treated as error') { $category = 'warning_as_error' }
+                elseif ($line -match 'Expected .*|Unexpected .*') { $category = 'syntax' }
+                elseif ($line -match 'Parse Error') { $category = 'parse' }
+                elseif ($line -match 'Compile Error|Failed to compile|Failed to load script') { $category = 'compile_or_load' }
+                elseif ($line -match 'Invalid assignment|Invalid set index') { $category = 'assignment' }
+                elseif ($line -match 'Invalid call|Nonexistent function') { $category = 'invalid_call' }
+                elseif ($line -match 'Assertion failed') { $category = 'assert' }
+                elseif ($line -match 'Invalid access|Out of bounds') { $category = 'access' }
+                elseif ($line -match 'Translation|Failed loading resource') { $category = 'resource' }
+                $file = 'other'
+                if ($line -match 'test_hunt_ledger\.gd') { $file = 'ledger' }
+                elseif ($line -match 'fauna_ecology\.gd') { $file = 'ecology' }
+                elseif ($line -match 'chunk_data\.gd') { $file = 'chunk' }
+                elseif ($line -match 'item_types\.gd') { $file = 'item' }
+                $num = 0
+                if ($line -match '\.gd:(\d{1,5})\b') { $num = [int]$Matches[1] }
+                Write-Output ('UF_HUNT_DIAG {0} {1} {2}' -f $category,$file,$num)
+              }
+              exit 1
+            }
+            if ($ledger.TimedOut -or $ledger.Code -ne 0 -or $ledgerErrors -ne 0 -or !$ledgerExact) { throw 'ledger failed' }
             $stage = 'profile'
             $profile = Join-Path $work ('uf-named-hunt-' + [guid]::NewGuid().ToString('N'))
             New-Item -ItemType Directory -Path $profile | Out-Null
@@ -86,7 +119,7 @@ jobs:
             $argsBase = @('--audio-driver', 'Dummy', '--fixed-fps', '60', '--rendering-method', 'gl_compatibility', '--resolution', '900x600', '--path', $projectArg, '--script', 'res://scripts/dev/test_named_wildlife_hunt_window.gd')
             foreach ($lane in @('new')) {
               $stage = 'native_' + $lane
-              $nativeArgs = $argsBase + @('--', '--uf-hunt-named-resident-label')
+              $nativeArgs = $argsBase + @('--', '--uf-cancel-hunt-from-prey')
               $res = Invoke-WindowProcess $stage $nativeArgs 180000
               $nativeStage = @($res.Lines | Where-Object { $_ -cmatch '^UF_HUNT_STAGE [1-7]$' } | Select-Object -Last 1)
               if ($nativeStage.Count -eq 1) { Write-Output $nativeStage[0] }
@@ -95,13 +128,13 @@ jobs:
               $state = if ($res.TimedOut) { 'timeout' } elseif ($res.Code -eq 2) { 'exit_two' } elseif ($res.Code -eq 0) { 'exit_zero' } else { 'exit_nonzero' }
               $errors = [Math]::Min(99, @($res.Lines | Where-Object { $_ -match $errorPattern }).Count)
               $rawCount = @($res.Lines | Where-Object { $_ -cmatch '^HUNT_WINDOW PASS ' }).Count
-              $checks = [Math]::Min(4, $rawCount)
-              $marker = 'UF_HUNT_WINDOW phase=' + $lane + ' passed=4 total=4'
+              $checks = [Math]::Min(5, $rawCount)
+              $marker = 'UF_HUNT_WINDOW phase=' + $lane + ' passed=5 total=5'
               $exact = @($res.Lines | Where-Object { $_ -ceq $marker }).Count -eq 1
-              Write-Output ('UF_NATIVE_WINDOW lane={0} engine={1} count={2}/4 errors={3} exact={4}' -f $lane,$state,$checks,$errors,[int]$exact)
-              if ($res.TimedOut -or $res.Code -ne 0 -or $rawCount -ne 4 -or $errors -ne 0 -or !$exact) { throw 'window proof failed' }
+              Write-Output ('UF_NATIVE_WINDOW lane={0} engine={1} count={2}/5 errors={3} exact={4}' -f $lane,$state,$checks,$errors,[int]$exact)
+              if ($res.TimedOut -or $res.Code -ne 0 -or $rawCount -ne 5 -or $errors -ne 0 -or !$exact) { throw 'window proof failed' }
             }
-            Write-Output 'UF_NATIVE_WINDOW checks=4/4'
+            Write-Output 'UF_NATIVE_WINDOW checks=5/5'
           } catch {
             Write-Output "UF_NATIVE_WINDOW failed_stage=$stage"
             exit 1
