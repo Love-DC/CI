@@ -12,7 +12,7 @@ concurrency:
 jobs:
   validate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,7 +29,7 @@ jobs:
           profile = request.get("profile", "")
           if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
               raise SystemExit("Expected an exact source commit SHA")
-          if profile not in ("food", "hud", "identity"):
+          if profile not in ("food", "hud", "identity", "vision"):
               raise SystemExit("Unsupported test profile")
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               out.write(f"sha={sha}\nprofile={profile}\n")
@@ -102,7 +102,12 @@ jobs:
           if not run("import", ["--editor","--import","--quit"]):
               raise SystemExit(1)
           results = []
-          if profile == "food":
+          if profile == "vision":
+              result = subprocess.run(["python3", "source/tools/uf_vision_acceptance.py",
+                  "--godot", "godot", "--skip-import", "--expected-sha", os.environ["EXPECTED_SHA"]],
+                  timeout=1800)
+              results.append(result.returncode == 0)
+          elif profile == "food":
               for mode in ("farming","growing","cooking","dining","recovery"):
                   results.append(run(mode,["--fixed-fps","30","--quit-after","16000","res://scenes/dev/food_loop_test.tscn","--","--uf-food-mode="+mode],r"\["+mode.upper()+r"_RESULT\] total=([1-9]\d*) failed=0 ok=true"))
           elif profile == "hud":
