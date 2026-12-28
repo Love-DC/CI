@@ -22,10 +22,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
-          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('gameplay','triage','hudfix','explore','needs','fps')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
+          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('gameplay','triage','hudfix','explore','needs','fps','official_mods')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          $approved = if ($request.profile -ceq 'fps') { '0e3e988f027811a5b55818f2b847e4fff35ac62d' } elseif ($request.profile -ceq 'needs') { 'fc459211d231d70c36832e59d6f71d02c9fd52f2' } elseif ($request.profile -ceq 'explore') { 'f139c18d34ca30369c21d52ecefccb2727b4cb71' } elseif ($request.profile -ceq 'hudfix') { '3a3ff2acd449a8e5f775a0bc25be2e54f3e2bd19' } else { '95f4edac5fb1a6b399d4e9ff9768fc5db629541c' }
+          $approved = if ($request.profile -ceq 'official_mods') { 'ef69e380bd1b42bc5b74072bf5531212901c90e1' } elseif ($request.profile -ceq 'fps') { '0e3e988f027811a5b55818f2b847e4fff35ac62d' } elseif ($request.profile -ceq 'needs') { 'fc459211d231d70c36832e59d6f71d02c9fd52f2' } elseif ($request.profile -ceq 'explore') { 'f139c18d34ca30369c21d52ecefccb2727b4cb71' } elseif ($request.profile -ceq 'hudfix') { '3a3ff2acd449a8e5f775a0bc25be2e54f3e2bd19' } else { '95f4edac5fb1a6b399d4e9ff9768fc5db629541c' }
           if ($request.source_sha -cne $approved) {
             throw 'Source SHA not approved by this workflow revision.'
           }
@@ -71,7 +71,7 @@ jobs:
           }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
       - name: Verify Windows build privately inside runner
-        if: steps.request.outputs.profile != 'hudfix' && steps.request.outputs.profile != 'explore' && steps.request.outputs.profile != 'needs' && steps.request.outputs.profile != 'fps'
+        if: steps.request.outputs.profile != 'hudfix' && steps.request.outputs.profile != 'explore' && steps.request.outputs.profile != 'needs' && steps.request.outputs.profile != 'fps' && steps.request.outputs.profile != 'official_mods'
         shell: pwsh
         env:
           EXPECTED_SHA: ${{ steps.request.outputs.sha }}
@@ -371,7 +371,7 @@ jobs:
           }
           if (!$okay) { throw 'UF_WINDOWS_REMAINING incomplete_or_failed' }
       - name: Isolate Windows startup audio and HUD failures without publishing private logs
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' && (steps.request.outputs.profile == 'triage' || steps.request.outputs.profile == 'hudfix' || steps.request.outputs.profile == 'explore' || steps.request.outputs.profile == 'needs' || steps.request.outputs.profile == 'fps') }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && (steps.request.outputs.profile == 'triage' || steps.request.outputs.profile == 'hudfix' || steps.request.outputs.profile == 'explore' || steps.request.outputs.profile == 'needs' || steps.request.outputs.profile == 'fps' || steps.request.outputs.profile == 'official_mods') }}
         shell: pwsh
         env:
           EXPECTED_SHA: ${{ steps.request.outputs.sha }}
@@ -433,7 +433,7 @@ jobs:
           }
           $okay = $true
           $selected = @($cases.Keys)
-          if ($env:PROFILE -cin @('hudfix','explore','needs','fps')) {
+          if ($env:PROFILE -cin @('hudfix','explore','needs','fps','official_mods')) {
             try {
               $importFlags = @('--path',$project,'--headless','--editor','--import')
               $initial = Run-Case 'import_bootstrap' $env:UF_GODOT $importFlags
@@ -564,6 +564,20 @@ jobs:
               if (!$good) { throw 'not passed' }
               return
             } catch { throw 'UF_FPS_SMOKE gate_failed' }
+          }
+          if ($env:PROFILE -ceq 'official_mods') {
+            try {
+              $flags = @('--path',$project,'--headless','--quit-after','600','--script','res://scripts/rules/test_official_mods.gd')
+              $r = Run-Case 'official-mods' $env:UF_GODOT $flags
+              $pattern = '^Official mods: ([0-9]{1,3})/([0-9]{1,3}) passed$'
+              $rows = @($r.Lines | Where-Object { $_ -cmatch $pattern })
+              $result = 'missing'
+              if ($rows.Count -eq 1 -and $rows[0] -cmatch $pattern) { $result = "$($Matches[1])/$($Matches[2])" }
+              $errors = @($r.Lines | Where-Object { $_ -cmatch '^(SCRIPT ERROR|ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" }).Count
+              Write-Output "UF_OFFICIAL_MODS exit=$($r.Code) assertions=$result markers=$($rows.Count) errors=$errors"
+              if ($r.Code -ne 0 -or $rows.Count -ne 1 -or $rows[0] -cne 'Official mods: 38/38 passed' -or $errors -ne 0) { throw 'not passed' }
+              return
+            } catch { throw 'UF_OFFICIAL_MODS gate_failed' }
           }
           foreach ($case in $selected) {
             try {
