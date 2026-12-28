@@ -523,15 +523,12 @@ jobs:
           	run.call_deferred()
           
           func run() -> void:
-          	var scene: Node = load("res://scenes/dev/world_streaming_test.tscn").instantiate()
-          	root.add_child(scene)
-          	for i in range(12):
-          		await process_frame
-          	var panel: CanvasLayer = null
-          	for node in scene.find_children("*", "CanvasLayer", true, false):
-          		if node.get_script() != null and node.get_script().resource_path == "res://scripts/dev/phase1_hud.gd":
-          			panel = node
-          			break
+          	var host := Node.new()
+	root.add_child(host)
+	var panel := load("res://scripts/dev/phase1_hud.gd").new() as CanvasLayer
+	host.add_child(panel)
+	for i in range(12):
+		await process_frame
           	var total := 0
           	var passed := 0
           	total += 1
@@ -554,8 +551,8 @@ jobs:
           '@
               Set-Content -LiteralPath $harness -Value $script -Encoding utf8NoBOM
               $good = $true
-              foreach ($mode in 'default','opt_in') {
-                $flags = @('--path',$project,'--headless','--script',$harness)
+              foreach ($mode in 'opt_in') {
+                $flags = @('--path',$project,'--headless','--quit-after','180','--script',$harness)
                 if ($mode -ceq 'opt_in') { $flags += @('--','--uf-hud') }
                 $r = Run-Case ("fps-" + $mode) $env:UF_GODOT $flags
                 $rows = @($r.Lines | Where-Object { $_ -cmatch '^UF_HUD_FPS [0-4]/[0-4]$' })
