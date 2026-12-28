@@ -446,63 +446,10 @@ jobs:
             try {
               $flags = @('--path',$project,'--windowed','--resolution','900x600','--audio-driver','Dummy','--rendering-method','gl_compatibility','--fixed-fps','30','--quit-after','16000','--script','res://scripts/dev/test_touch_ground_move.gd','--','--desktop')
               $r = Run-Case 'uf-ground-touch-native' $env:UF_GODOT $flags
-              $rows = @($r.Lines | Where-Object { $_ -cmatch '^UF_GROUND_ACCEPT ([0-9]{1,3})/([0-9]{1,3}) viewport=\([0-9]{1,4}, [0-9]{1,4}\)
-            try {
-              $flags = @('--path',$project) + $cases[$case]
-              $r = Run-Case $case $env:UF_GODOT $flags
-              $lines = $r.Lines
-              $markers = @($lines | Where-Object { $_ -cmatch '^\[(MVP03_HUD_RESULT|READ_RESULT)\]' })
-              $known = '^\[FAIL\] (hud_menu_has_new_game|hud_enters_colony|hud_uses_player_hud|hud_panel_hidden_before_b|hud_b_opens_architect_panel|hud_menu_lists_categories|hud_numbered_row_[0-9]|hud_menu_shows_material_costs|hud_menu_shows_selected_row|hud_menu_shows_key_help|hud_menu_has_no_diagnostics|hud_digit_enters_placing|hud_placing_shows_coordinates|hud_placing_shows_controls|hud_shows_legal_spot|hud_real_click_places_blueprint|hud_shows_actual_reason|hud_b_hides_panel|run_completed)(?: |$)'
-              if ($case -eq 'hud') {
-                foreach ($line in $lines) { if ($line -cmatch $known) { Write-Output "UF_HUD_TRIAGE assertion=$($Matches[1])" } }
-              }
-              $actual = 'unavailable'
-              foreach ($line in $markers) {
-                if ($line -cmatch '^\[MVP03_HUD_RESULT\] ok=(true|false) passed=([0-9]{1,5})/([0-9]{1,5}) mode=(hud|full)$') { $actual="$($Matches[2])/$($Matches[3])" }
-                elseif ($line -cmatch '^\[READ_RESULT\] ok=(true|false) passed=([0-9]{1,5}) failed=([0-9]{1,5}) exit=[0-9]{1,3}$') { $actual="$($Matches[2])/$([int]$Matches[2]+[int]$Matches[3])" }
-              }
-              $expectedMarker = @{ hud='^\[MVP03_HUD_RESULT\] ok=true passed=([1-9]\d*)/\1 mode=hud$'; hud_full='^\[MVP03_HUD_RESULT\] ok=true passed=([1-9]\d*)/\1 mode=full$'; readability='^\[READ_RESULT\] ok=true passed=[1-9]\d* failed=0 exit=0$' }[$case]
-              $errs = @($lines | Where-Object { $_ -cmatch '^(SCRIPT ERROR|ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" })
-              $missing = 'ERROR: [WorldSave:mvp03c_ux02b_missing_target] load failed: save file missing: user://saves/mvp03c_ux02b_missing_target/world.json'
-              if ($case -eq 'hud_full' -and ($lines -cmatch '^\[PASS\] failed_pre_adoption_load_preserves_player_clock ') -and @($errs | Where-Object { $_ -ceq $missing }).Count -eq 1) {
-                $errs = @($errs | Where-Object { $_ -cne $missing })
-              }
-              $pass = $r.Code -eq 0 -and $markers.Count -eq 1 -and $markers[0] -cmatch $expectedMarker -and $errs.Count -eq 0
-              Write-Output "UF_HUD_TRIAGE case=$case exit=$($r.Code) assertions=$actual markers=$($markers.Count) errors=$($errs.Count) pass=$pass"
-              if (!$pass) { $okay = $false }
-            } catch { Write-Output "UF_HUD_TRIAGE case=$case result=unavailable"; $okay = $false }
-          }
-          if (!$okay) { throw 'UF_HUD_TRIAGE one_or_more_cases_failed' }
- })
+              $pattern = '^UF_GROUND_ACCEPT ([0-9]{1,3})/([0-9]{1,3}) viewport=\([0-9]{1,4}, [0-9]{1,4}\)$'
+              $rows = @($r.Lines | Where-Object { $_ -cmatch $pattern })
               $result = 'missing'
-              if ($rows.Count -eq 1 -and $rows[0] -cmatch '^UF_GROUND_ACCEPT ([0-9]{1,3})/([0-9]{1,3}) viewport=\([0-9]{1,4}, [0-9]{1,4}\)
-            try {
-              $flags = @('--path',$project) + $cases[$case]
-              $r = Run-Case $case $env:UF_GODOT $flags
-              $lines = $r.Lines
-              $markers = @($lines | Where-Object { $_ -cmatch '^\[(MVP03_HUD_RESULT|READ_RESULT)\]' })
-              $known = '^\[FAIL\] (hud_menu_has_new_game|hud_enters_colony|hud_uses_player_hud|hud_panel_hidden_before_b|hud_b_opens_architect_panel|hud_menu_lists_categories|hud_numbered_row_[0-9]|hud_menu_shows_material_costs|hud_menu_shows_selected_row|hud_menu_shows_key_help|hud_menu_has_no_diagnostics|hud_digit_enters_placing|hud_placing_shows_coordinates|hud_placing_shows_controls|hud_shows_legal_spot|hud_real_click_places_blueprint|hud_shows_actual_reason|hud_b_hides_panel|run_completed)(?: |$)'
-              if ($case -eq 'hud') {
-                foreach ($line in $lines) { if ($line -cmatch $known) { Write-Output "UF_HUD_TRIAGE assertion=$($Matches[1])" } }
-              }
-              $actual = 'unavailable'
-              foreach ($line in $markers) {
-                if ($line -cmatch '^\[MVP03_HUD_RESULT\] ok=(true|false) passed=([0-9]{1,5})/([0-9]{1,5}) mode=(hud|full)$') { $actual="$($Matches[2])/$($Matches[3])" }
-                elseif ($line -cmatch '^\[READ_RESULT\] ok=(true|false) passed=([0-9]{1,5}) failed=([0-9]{1,5}) exit=[0-9]{1,3}$') { $actual="$($Matches[2])/$([int]$Matches[2]+[int]$Matches[3])" }
-              }
-              $expectedMarker = @{ hud='^\[MVP03_HUD_RESULT\] ok=true passed=([1-9]\d*)/\1 mode=hud$'; hud_full='^\[MVP03_HUD_RESULT\] ok=true passed=([1-9]\d*)/\1 mode=full$'; readability='^\[READ_RESULT\] ok=true passed=[1-9]\d* failed=0 exit=0$' }[$case]
-              $errs = @($lines | Where-Object { $_ -cmatch '^(SCRIPT ERROR|ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" })
-              $missing = 'ERROR: [WorldSave:mvp03c_ux02b_missing_target] load failed: save file missing: user://saves/mvp03c_ux02b_missing_target/world.json'
-              if ($case -eq 'hud_full' -and ($lines -cmatch '^\[PASS\] failed_pre_adoption_load_preserves_player_clock ') -and @($errs | Where-Object { $_ -ceq $missing }).Count -eq 1) {
-                $errs = @($errs | Where-Object { $_ -cne $missing })
-              }
-              $pass = $r.Code -eq 0 -and $markers.Count -eq 1 -and $markers[0] -cmatch $expectedMarker -and $errs.Count -eq 0
-              Write-Output "UF_HUD_TRIAGE case=$case exit=$($r.Code) assertions=$actual markers=$($markers.Count) errors=$($errs.Count) pass=$pass"
-              if (!$pass) { $okay = $false }
-            } catch { Write-Output "UF_HUD_TRIAGE case=$case result=unavailable"; $okay = $false }
-          }
-          if (!$okay) { throw 'UF_HUD_TRIAGE one_or_more_cases_failed' }
-) { $result = "$($Matches[1])/$($Matches[2])" }
+              if ($rows.Count -eq 1 -and $rows[0] -cmatch $pattern) { $result = "$($Matches[1])/$($Matches[2])" }
               $errors = @($r.Lines | Where-Object { $_ -cmatch '^(SCRIPT ERROR|ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" }).Count
               Write-Output "UF_WINDOWS_EXPLORE exit=$($r.Code) assertions=$result markers=$($rows.Count) errors=$errors"
               if ($r.Code -ne 0 -or $rows.Count -ne 1 -or $rows[0] -cne 'UF_GROUND_ACCEPT 32/32 viewport=(900, 600)' -or $errors -ne 0) { throw 'not passed' }
