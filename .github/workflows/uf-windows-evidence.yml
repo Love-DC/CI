@@ -1,4 +1,4 @@
-name: UF Windows Rules verification (evidence only)
+name: UF Windows Rules validation (checkout diagnosis)
 on:
   push:
     branches: [ci/uf-rules-evidence]
@@ -66,7 +66,7 @@ jobs:
             throw 'Expected Windows editor or release template missing.'
           }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
-      - name: Verify actual Rules PowerShell entry
+      - name: Isolate Windows tracked checkout changes without rerunning Rules cases
         shell: pwsh
         env:
           EXPECTED_SHA: ${{ steps.request.outputs.sha }}
@@ -75,31 +75,31 @@ jobs:
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
           $actual = & git -C $source rev-parse HEAD 2>$null
           if ($LASTEXITCODE -ne 0 -or $actual -cne $env:EXPECTED_SHA) { throw 'Exact source mismatch.' }
-          $temp = Join-Path $env:RUNNER_TEMP 'uf-rules-private'
+          $temp = Join-Path $env:RUNNER_TEMP 'uf-rules-import-diagnosis'
           New-Item -ItemType Directory -Path $temp | Out-Null
           $env:TEMP = $temp
           $env:TMP = $temp
-          $script = Join-Path $source 'tools/uf.ps1'
-          $exe = Join-Path $PSHOME 'pwsh.exe'
-          & $exe -NoProfile -NonInteractive -File $script -Task Rules -Godot $env:UF_GODOT *> (Join-Path $temp 'entry.log')
-          $code = $LASTEXITCODE
-          $summaries = @(Get-ChildItem (Join-Path $temp 'UF-checks') -Filter summary.json -Recurse -File -ErrorAction SilentlyContinue)
-          Write-Host "UF_RULES_SOURCE=$actual PROCESS_EXIT=$code SUMMARY_COUNT=$($summaries.Count)"
-          if ($summaries.Count -ne 1) { throw 'Rules did not produce exactly one summary.' }
-          $s = Get-Content -Raw -LiteralPath $summaries[0].FullName | ConvertFrom-Json
-          if ($s.head -cne $actual -or $s.suite -cne 'Rules' -or $s.gui -ne $false -or $s.engine -notmatch '^4\.7\.2\.stable\.') { throw 'Rules summary provenance mismatch.' }
-          $wanted = @('import','builtin_items','module_catalog','official_mod_save')
-          $cases = @($s.suites)
-          foreach ($name in $wanted) {
-            $hits = @($cases | Where-Object { $_.name -ceq $name })
-            if ($hits.Count -eq 1) {
-              $row = $hits[0]
-              $updater = @($row.diagnostics | Where-Object { $_ -match '^ERROR: HTTP (?:Request |Result )?error: [0-9]+\s*$' }).Count
-              Write-Host "UF_RULES_CASE=$name OK=$($row.ok) TOTAL=$($row.total) EXIT=$($row.exit) TIMEOUT=$($row.timeout) UPDATER_HTTP=$updater"
-            }
+          $env:APPDATA = $temp
+          function Show-Status([string]$Phase) {
+            $head = & git -C $source rev-parse HEAD 2>$null
+            $rows = @(& git -C $source -c core.quotePath=false status --porcelain -- godot tools 2>$null)
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect exact checkout.' }
+            $untracked = @($rows | Where-Object { $_.StartsWith('?? ') }).Count
+            $translations = @($rows | Where-Object { $_ -match '\.translation"?$' }).Count
+            $uids = @($rows | Where-Object { $_ -match '\.uid"?$' }).Count
+            $imports = @($rows | Where-Object { $_ -match '\.import"?$' }).Count
+            Write-Host "UF_RULES_STATUS=$Phase HEAD_SAME=$($head -ceq $actual) TRACKED=$($rows.Count-$untracked) UNTRACKED=$untracked TRANSLATION=$translations UID=$uids IMPORT=$imports"
           }
-          if ($code -ne 0 -or $s.ok -ne $true -or $cases.Count -ne $wanted.Count) { throw 'Actual Rules entry failed.' }
-          for ($i=0; $i -lt $wanted.Count; $i++) {
-            $row = $cases[$i]
-            if ($row.name -cne $wanted[$i] -or $row.ok -ne $true -or $row.exit -ne 0 -or $row.timeout -ne $false -or ($i -gt 0 -and $row.total -le 0)) { throw 'Rules summary lacks validated cases.' }
+          function Run-Import([string]$Phase) {
+            $log = Join-Path $temp "$Phase.log"
+            & $env:UF_GODOT --path (Join-Path $source 'godot') --headless --editor --import *> $log
+            $code = $LASTEXITCODE
+            $errors = @(Get-Content -LiteralPath $log | Where-Object { $_ -match '^(SCRIPT ERROR|ERROR):' }).Count
+            Write-Host "UF_RULES_IMPORT=$Phase EXIT=$code ERROR_COUNT=$errors"
+            Show-Status $Phase
+            if ($code -ne 0) { throw 'Import diagnosis process exited nonzero.' }
           }
+          Write-Host "UF_RULES_SOURCE=$actual MODE=import_checkout_diagnosis"
+          Show-Status 'before'
+          if (!(Test-Path (Join-Path $source 'godot/.godot/global_script_class_cache.cfg'))) { Run-Import 'bootstrap' }
+          Run-Import 'strict_import'
