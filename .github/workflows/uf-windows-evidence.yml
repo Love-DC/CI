@@ -481,6 +481,28 @@ jobs:
               foreach ($entry in $categories.GetEnumerator()) {
                 if ($r.Lines -cmatch $entry.Value) { Write-Output "UF_WINDOWS_NEEDS failed_group=$($entry.Key)" }
               }
+              $trace = @($r.Lines | Where-Object { $_ -cmatch '^RESIDENT_NEEDS_TRACE sim=[0-9]{1,9}(\.[0-9]{1,12})? ' })
+              $points = [ordered]@{}
+              if ($trace.Count -gt 0) { $points.first = $trace[0]; $points.last = $trace[-1] }
+              $firstRest = @($trace | Where-Object { $_ -cmatch '"resting": true' } | Select-Object -First 1)
+              if ($firstRest.Count -eq 1) { $points.first_rest_sample = $firstRest[0] }
+              $ending = @($r.Lines | Where-Object { $_ -cmatch '^RESIDENT_RECOVERY ending state ' } | Select-Object -Last 1)
+              if ($ending.Count -eq 1) { $points.ending = $ending[0] }
+              foreach ($point in $points.GetEnumerator()) {
+                $sim = 'unavailable'; $energy = 'unavailable'; $rest = 'unavailable'; $bed = 'unavailable'; $kind = 'unavailable'
+                if ($point.Value -cmatch 'TRACE sim=([0-9]{1,9})(?:\.[0-9]{1,12})? ') { $sim = $Matches[1] }
+                if ($point.Value -cmatch '"energy": ([0-9]{1,3})(?:\.[0-9]+)?[,}]') { $energy = $Matches[1] }
+                if ($point.Value -cmatch '"resting": (true|false)') { $rest = $Matches[1] }
+                if ($point.Value -cmatch '"in_bed": (true|false)') { $bed = $Matches[1] }
+                if ($point.Value -cmatch '"work_kind": "(chop|eat|rest|rest_bed|sleep|)"') { $kind = if ($Matches[1]) { $Matches[1] } else { 'none' } }
+                Write-Output "UF_NEEDS_OBSERVATION phase=$($point.Key) sim_s=$sim energy_floor=$energy resting=$rest bed=$bed work=$kind"
+              }
+              foreach ($line in $r.Lines) {
+                if ($line -cmatch '^RESIDENT_RECOVERY sleep, in_bed=(true|false), energy ([0-9]{1,3})(?:\.[0-9]+)?\s*$') {
+                  Write-Output "UF_NEEDS_OBSERVATION phase=rest_start bed=$($Matches[1]) energy_floor=$($Matches[2])"
+                  break
+                }
+              }
               Write-Output "UF_WINDOWS_NEEDS exit=$($r.Code) assertions=$result markers=$($rows.Count) errors=$errors"
               if ($r.Code -ne 0 -or $rows.Count -ne 1 -or $rows[0] -cne 'UF_RESIDENT_NEEDS_RESUME 22/22' -or $errors -ne 0) { throw 'not passed' }
               return
