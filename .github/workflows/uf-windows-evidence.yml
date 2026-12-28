@@ -22,13 +22,14 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
-          if ($request.Count -ne 1 -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
+          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'gameplay') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
           if ($request.source_sha -cne '95f4edac5fb1a6b399d4e9ff9768fc5db629541c') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
+          "profile=$($request.profile)" >> $env:GITHUB_OUTPUT
       - name: Checkout approved private source read-only
         uses: actions/checkout@v4
         with:
@@ -225,6 +226,7 @@ jobs:
           }
           Write-Output 'UF_WINDOWS_RESULT export_and_verified_extracted_startup=passed'
       - name: Verify real plank hauling and cold reload privately
+        if: steps.request.outputs.profile != 'gameplay'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -244,3 +246,78 @@ jobs:
             if ($process.ExitCode -ne 0 -or ($lines -join '|') -cne ($expected -join '|')) { throw 'test failed' }
           } catch { throw 'UF_PLANK_CI result=failed' }
           foreach ($signal in $expected) { Write-Output $signal }
+
+      - name: Verify formal entry and cold reload in the extracted Windows EXE privately
+        if: steps.request.outputs.profile == 'gameplay'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          $private = Join-Path $env:RUNNER_TEMP 'uf-extracted-play-private'
+          try {
+            New-Item -Path $private -ItemType Directory | Out-Null
+            $archives = @(Get-ChildItem (Join-Path $source '.uf-tmp') -Filter 'UnbrokenFrontier-windows-x64-95f4edac5fb1.zip' -Recurse -File)
+            if ($archives.Count -ne 1) { throw 'archive missing or ambiguous' }
+            $extract = Join-Path $private 'game'
+            Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath $extract
+            $exe = Join-Path $extract 'UnbrokenFrontier.exe'
+            $env:APPDATA = (New-Item -Path (Join-Path $private 'roaming') -ItemType Directory).FullName
+            $env:LOCALAPPDATA = (New-Item -Path (Join-Path $private 'local') -ItemType Directory).FullName
+            if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'exe missing' }
+          } catch { throw 'UF_PACKAGED_ENTRY setup_failed' }
+          foreach ($name in 'entry-smoke','entry-load-smoke') {
+            try {
+              $log = Join-Path $private "$name.log"
+              $argsList = @('--windowed','--resolution','1280x720','--language','zh_CN','--rendering-method','gl_compatibility',
+                '--fixed-fps','30','--quit-after','16000','--log-file',('"' + $log + '"'),'--',"--uf-$name","--uf-suite-id=$name")
+              $proc = Start-Process -FilePath $exe -ArgumentList $argsList -WorkingDirectory $extract -PassThru
+              if (!$proc.WaitForExit(360000)) { $proc.Kill($true); throw 'timeout' }
+              $lines = @(Get-Content -LiteralPath $log)
+              $marker = @($lines | Where-Object { $_ -cmatch '^\[UF_SUITE_RESULT\]' })
+              $bad = @($lines | Where-Object { $_ -cmatch '^(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" })
+              $pattern = "^\[UF_SUITE_RESULT\] suite=$name total=([1-9]\d*) passed=\1 failed=0 ok=true$"
+              if ($proc.ExitCode -ne 0 -or $marker.Count -ne 1 -or $bad.Count -ne 0 -or $marker[0] -cnotmatch $pattern) { throw 'invalid or failing result' }
+              $checks = [int]$Matches[1]
+            } catch { throw "UF_PACKAGED_ENTRY case=$name result=failed" }
+            Write-Output "UF_PACKAGED_ENTRY case=$name result=passed checks=$checks"
+          }
+
+      - name: Verify existing Windows core and player-entry suites privately
+        if: steps.request.outputs.profile == 'gameplay'
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ steps.request.outputs.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          if ((& git -C $source rev-parse HEAD 2>$null) -cne $env:EXPECTED_SHA) { throw 'UF_WINDOWS_GAMEPLAY checkout_mismatch' }
+          $private = Join-Path $env:RUNNER_TEMP 'uf-windows-gameplay-private'
+          $out = Join-Path $private 'results'
+          New-Item -Path $private -ItemType Directory | Out-Null
+          $check = Join-Path $source 'tools/check-colony.ps1'
+          $argsList = @('-NoProfile','-NonInteractive','-File',('"' + $check + '"'),'-Suite','All','-Gui',
+            '-Godot',('"' + $env:UF_GODOT + '"'),'-OutputRoot',('"' + $out + '"'))
+          try {
+            $proc = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -ArgumentList $argsList -WorkingDirectory $source -Wait -PassThru `
+              -RedirectStandardOutput (Join-Path $private 'stdout.txt') -RedirectStandardError (Join-Path $private 'stderr.txt')
+            $summaries = @(Get-ChildItem -LiteralPath $out -Filter 'summary.json' -Recurse -File -ErrorAction SilentlyContinue)
+            if ($summaries.Count -ne 1) { throw 'bad result count' }
+            $s = Get-Content -LiteralPath $summaries[0].FullName -Raw | ConvertFrom-Json
+            if ($s.head -cne $env:EXPECTED_SHA -or $s.suite -cne 'All' -or $s.gui -ne $true -or $s.engine -notmatch '^4\.7\.2\.stable(?:\.|$)') { throw 'bad identity' }
+          } catch { throw 'UF_WINDOWS_GAMEPLAY missing_or_invalid_summary' }
+          $names = @('import','health_state','underground_ledger','power_grid','power_grid_integration','progress_units','tech_catalog','industrial_survival','cargo','hud','hud_full','readability','farming','growing','cooking','dining','recovery','site_edges','site_queue','site_prepare','site_verify','entry-smoke','entry-load-smoke')
+          $observed = @($s.suites)
+          $ok = $true
+          for ($i = 0; $i -lt $names.Count; $i++) {
+            if ($i -ge $observed.Count) { $ok = $false; break }
+            $row = $observed[$i]
+            if ($row.name -cne $names[$i]) { throw 'UF_WINDOWS_GAMEPLAY unexpected_case' }
+            if ($row.ok -ne $true -or $row.timeout -eq $true -or $row.exit -ne 0 -or ($i -gt 0 -and [int]$row.total -le 0)) {
+              Write-Output ("UF_WINDOWS_GAMEPLAY case={0} result=failed" -f $names[$i])
+              $ok = $false
+              break
+            }
+            Write-Output ("UF_WINDOWS_GAMEPLAY case={0} result=pass checks={1}" -f $names[$i], [int]$row.total)
+          }
+          if (-not $ok -or $observed.Count -ne $names.Count -or $proc.ExitCode -ne 0 -or $s.ok -ne $true) { throw 'UF_WINDOWS_GAMEPLAY incomplete_or_failed' }
+          Write-Output 'UF_WINDOWS_GAMEPLAY all=passed'
