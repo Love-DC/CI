@@ -40,6 +40,7 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
       - name: Provision verified Godot 4.7.2
+        id: provision
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -265,17 +266,27 @@ jobs:
             $env:LOCALAPPDATA = (New-Item -Path (Join-Path $private 'local') -ItemType Directory).FullName
             if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'exe missing' }
           } catch { throw 'UF_PACKAGED_ENTRY setup_failed' }
+          $allowed = @('entry_project_boots_into_the_main_menu','entry_menu_starts_the_colony_world','entry_new_game_button_is_visible','entry_new_game_enters_the_colony_world','entry_colony_session_is_live','entry_world_has_colonists','entry_helper_parked_on_idle_identity','entry_world_starts_without_planks','entry_hud_is_present','entry_guide_uses_the_active_save_slot','entry_guide_dismissal_is_persisted_for_the_slot','entry_guide_is_hidden_after_dismissal','entry_build_button_visible','entry_architect_opened_by_click','entry_workshop_row_is_in_the_menu','entry_workshop_selected_by_key','entry_workshop_blueprint_placed','entry_architect_closed_by_key','entry_material_pile_seeded','entry_workshop_completed_by_real_work','entry_worker_hands_free_before_the_order','entry_output_crate_placed','entry_production_action_offered','entry_order_started_by_context_menu','entry_worker_fetched_log_for_the_order','entry_plank_produced_by_the_workshop','entry_plank_is_drawn_on_the_map','entry_production_visible_in_the_hud','entry_batch_stopped_with_spare_log','entry_plank_enters_existing_storage','entry_units_conserved','entry_exactly_one_plank','entry_save_commits_the_colony','entry_load_boots_into_the_main_menu','entry_load_menu_button_is_visible','entry_load_enters_the_colony_world','entry_load_autoloads_the_saved_slot','entry_load_hud_is_present','entry_load_guide_uses_the_restored_save_slot','entry_load_keeps_dismissed_guide_hidden','entry_load_restores_completed_workshop','entry_load_restores_wood_storage','entry_load_restores_produced_plank_in_storage','entry_load_restores_world_time')
           foreach ($name in 'entry-smoke','entry-load-smoke') {
             try {
               $log = Join-Path $private "$name.log"
               $argsList = @('--windowed','--resolution','1280x720','--language','zh_CN','--rendering-method','gl_compatibility',
                 '--fixed-fps','30','--quit-after','16000','--log-file',('"' + $log + '"'),'--',"--uf-$name","--uf-suite-id=$name")
               $proc = Start-Process -FilePath $exe -ArgumentList $argsList -WorkingDirectory $extract -PassThru
-              if (!$proc.WaitForExit(360000)) { $proc.Kill($true); throw 'timeout' }
+              if (!$proc.WaitForExit(360000)) { $proc.Kill($true); Write-Output "UF_PACKAGED_DIAG case=$name cause=timeout"; throw 'timeout' }
+              if (!(Test-Path -LiteralPath $log -PathType Leaf)) { Write-Output "UF_PACKAGED_DIAG case=$name cause=no_log exit=$($proc.ExitCode)"; throw 'log missing' }
               $lines = @(Get-Content -LiteralPath $log)
+              foreach ($line in $lines) {
+                if ($line -cmatch '^\[FAIL\] (entry_[a-z_]+)(?: |$)' -and $allowed -ccontains $Matches[1]) {
+                  Write-Output "UF_PACKAGED_DIAG case=$name first_failed=$($Matches[1])"
+                  break
+                }
+              }
               $marker = @($lines | Where-Object { $_ -cmatch '^\[UF_SUITE_RESULT\]' })
               $bad = @($lines | Where-Object { $_ -cmatch '^(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" })
               $pattern = "^\[UF_SUITE_RESULT\] suite=$name total=([1-9]\d*) passed=\1 failed=0 ok=true$"
+              $kind = if ($bad -cmatch '^SCRIPT ERROR:') { 'script' } elseif ($bad -cmatch '^Parse Error:') { 'parse' } elseif ($bad.Count -gt 0) { 'engine' } else { 'none' }
+              Write-Output "UF_PACKAGED_DIAG case=$name exit=$($proc.ExitCode) markers=$($marker.Count) errors=$($bad.Count) kind=$kind"
               if ($proc.ExitCode -ne 0 -or $marker.Count -ne 1 -or $bad.Count -ne 0 -or $marker[0] -cnotmatch $pattern) { throw 'invalid or failing result' }
               $checks = [int]$Matches[1]
             } catch { throw "UF_PACKAGED_ENTRY case=$name result=failed" }
@@ -283,7 +294,7 @@ jobs:
           }
 
       - name: Verify existing Windows core and player-entry suites privately
-        if: steps.request.outputs.profile == 'gameplay'
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && steps.request.outputs.profile == 'gameplay' }}
         shell: pwsh
         env:
           EXPECTED_SHA: ${{ steps.request.outputs.sha }}
