@@ -22,10 +22,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
-          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('gameplay','triage','hudfix','explore','needs')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
+          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('gameplay','triage','hudfix','explore','needs','fps')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          $approved = if ($request.profile -ceq 'needs') { 'fc459211d231d70c36832e59d6f71d02c9fd52f2' } elseif ($request.profile -ceq 'explore') { 'f139c18d34ca30369c21d52ecefccb2727b4cb71' } elseif ($request.profile -ceq 'hudfix') { '3a3ff2acd449a8e5f775a0bc25be2e54f3e2bd19' } else { '95f4edac5fb1a6b399d4e9ff9768fc5db629541c' }
+          $approved = if ($request.profile -ceq 'fps') { '0e3e988f027811a5b55818f2b847e4fff35ac62d' } elseif ($request.profile -ceq 'needs') { 'fc459211d231d70c36832e59d6f71d02c9fd52f2' } elseif ($request.profile -ceq 'explore') { 'f139c18d34ca30369c21d52ecefccb2727b4cb71' } elseif ($request.profile -ceq 'hudfix') { '3a3ff2acd449a8e5f775a0bc25be2e54f3e2bd19' } else { '95f4edac5fb1a6b399d4e9ff9768fc5db629541c' }
           if ($request.source_sha -cne $approved) {
             throw 'Source SHA not approved by this workflow revision.'
           }
@@ -71,7 +71,7 @@ jobs:
           }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
       - name: Verify Windows build privately inside runner
-        if: steps.request.outputs.profile != 'hudfix' && steps.request.outputs.profile != 'explore' && steps.request.outputs.profile != 'needs'
+        if: steps.request.outputs.profile != 'hudfix' && steps.request.outputs.profile != 'explore' && steps.request.outputs.profile != 'needs' && steps.request.outputs.profile != 'fps'
         shell: pwsh
         env:
           EXPECTED_SHA: ${{ steps.request.outputs.sha }}
@@ -371,7 +371,7 @@ jobs:
           }
           if (!$okay) { throw 'UF_WINDOWS_REMAINING incomplete_or_failed' }
       - name: Isolate Windows startup audio and HUD failures without publishing private logs
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' && (steps.request.outputs.profile == 'triage' || steps.request.outputs.profile == 'hudfix' || steps.request.outputs.profile == 'explore' || steps.request.outputs.profile == 'needs') }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && (steps.request.outputs.profile == 'triage' || steps.request.outputs.profile == 'hudfix' || steps.request.outputs.profile == 'explore' || steps.request.outputs.profile == 'needs' || steps.request.outputs.profile == 'fps') }}
         shell: pwsh
         env:
           EXPECTED_SHA: ${{ steps.request.outputs.sha }}
@@ -433,7 +433,7 @@ jobs:
           }
           $okay = $true
           $selected = @($cases.Keys)
-          if ($env:PROFILE -cin @('hudfix','explore','needs')) {
+          if ($env:PROFILE -cin @('hudfix','explore','needs','fps')) {
             try {
               $importFlags = @('--path',$project,'--headless','--editor','--import')
               $initial = Run-Case 'import_bootstrap' $env:UF_GODOT $importFlags
@@ -512,6 +512,61 @@ jobs:
               if ($r.Code -ne 0 -or $rows.Count -ne 1 -or $rows[0] -cne 'UF_RESIDENT_NEEDS_RESUME 22/22' -or $errors -ne 0) { throw 'not passed' }
               return
             } catch { throw 'UF_WINDOWS_NEEDS gate_failed' }
+          }
+          if ($env:PROFILE -ceq 'fps') {
+            try {
+              $harness = Join-Path $root 'fps-smoke.gd'
+              $script = @'
+          extends SceneTree
+          
+          func _initialize() -> void:
+          	run.call_deferred()
+          
+          func run() -> void:
+          	var scene: Node = load("res://scenes/dev/world_streaming_test.tscn").instantiate()
+          	root.add_child(scene)
+          	for i in range(12):
+          		await process_frame
+          	var panel: CanvasLayer = null
+          	for node in scene.find_children("*", "CanvasLayer", true, false):
+          		if node.get_script() != null and node.get_script().resource_path == "res://scripts/dev/phase1_hud.gd":
+          			panel = node
+          			break
+          	var total := 0
+          	var passed := 0
+          	total += 1
+          	passed += int(panel != null and panel.visible == ("--uf-hud" in OS.get_cmdline_user_args()))
+          	if panel != null:
+          		panel.call("set_panel_visible", true)
+          		await process_frame
+          		await process_frame
+          		var label := panel.get_child(0) as Label
+          		var pattern := RegEx.new()
+          		pattern.compile("FPS: [0-9]+ +Est[.] frame: [0-9]+[.][0-9]{2} ms")
+          		total += 2
+          		passed += int(label != null and pattern.search(label.text) != null)
+          		passed += int(label != null and label.text.contains("Budgeted terrain ops: "))
+          		panel.call("set_panel_visible", false)
+          		total += 1
+          		passed += int(not panel.visible)
+          	print("UF_HUD_FPS %d/%d" % [passed, total])
+          	quit(0 if passed == 4 and total == 4 else 1)
+          '@
+              Set-Content -LiteralPath $harness -Value $script -Encoding utf8NoBOM
+              $good = $true
+              foreach ($mode in 'default','opt_in') {
+                $flags = @('--path',$project,'--headless','--script',$harness)
+                if ($mode -ceq 'opt_in') { $flags += @('--','--uf-hud') }
+                $r = Run-Case ("fps-" + $mode) $env:UF_GODOT $flags
+                $rows = @($r.Lines | Where-Object { $_ -cmatch '^UF_HUD_FPS [0-4]/[0-4]$' })
+                $errors = @($r.Lines | Where-Object { $_ -cmatch '^(SCRIPT ERROR|ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" }).Count
+                $ok = $r.Code -eq 0 -and $rows.Count -eq 1 -and $rows[0] -ceq 'UF_HUD_FPS 4/4' -and $errors -eq 0
+                $good = $good -and $ok
+                Write-Output "UF_FPS_SMOKE mode=$mode exit=$($r.Code) markers=$($rows.Count) errors=$errors pass=$ok"
+              }
+              if (!$good) { throw 'not passed' }
+              return
+            } catch { throw 'UF_FPS_SMOKE gate_failed' }
           }
           foreach ($case in $selected) {
             try {
