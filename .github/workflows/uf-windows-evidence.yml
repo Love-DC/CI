@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('gameplay','triage','hudfix','explore','needs')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          $approved = if ($request.profile -ceq 'needs') { 'ee728e523949aa30cc97b69e421ab3a066323426' } elseif ($request.profile -ceq 'explore') { 'f139c18d34ca30369c21d52ecefccb2727b4cb71' } elseif ($request.profile -ceq 'hudfix') { '3a3ff2acd449a8e5f775a0bc25be2e54f3e2bd19' } else { '95f4edac5fb1a6b399d4e9ff9768fc5db629541c' }
+          $approved = if ($request.profile -ceq 'needs') { 'fc459211d231d70c36832e59d6f71d02c9fd52f2' } elseif ($request.profile -ceq 'explore') { 'f139c18d34ca30369c21d52ecefccb2727b4cb71' } elseif ($request.profile -ceq 'hudfix') { '3a3ff2acd449a8e5f775a0bc25be2e54f3e2bd19' } else { '95f4edac5fb1a6b399d4e9ff9768fc5db629541c' }
           if ($request.source_sha -cne $approved) {
             throw 'Source SHA not approved by this workflow revision.'
           }
@@ -501,6 +501,11 @@ jobs:
                 if ($line -cmatch '^RESIDENT_RECOVERY sleep, in_bed=(true|false), energy ([0-9]{1,3})(?:\.[0-9]+)?\s*$') {
                   Write-Output "UF_NEEDS_OBSERVATION phase=rest_start bed=$($Matches[1]) energy_floor=$($Matches[2])"
                   break
+                }
+              }
+              foreach ($line in $r.Lines) {
+                if ($line -cmatch '^UF_NEEDS_EVENT event=(rest_bed|rest_ground|rest_exit_eat|rest_exit_other|food_increased|chop_after_rest_exit) sim_s=([0-9]{1,9}) energy=([0-9]{1,3}) food=([0-9]{1,3}) stock=([0-9]{1,2})$') {
+                  Write-Output "UF_NEEDS_EVENT event=$($Matches[1]) sim_s=$($Matches[2]) energy=$($Matches[3]) food=$($Matches[4]) stock=$($Matches[5])"
                 }
               }
               Write-Output "UF_WINDOWS_NEEDS exit=$($r.Code) assertions=$result markers=$($rows.Count) errors=$errors"
