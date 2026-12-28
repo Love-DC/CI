@@ -22,10 +22,11 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
-          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('gameplay','triage')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
+          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('gameplay','triage','hudfix')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '95f4edac5fb1a6b399d4e9ff9768fc5db629541c') {
+          $approved = if ($request.profile -ceq 'hudfix') { '3a3ff2acd449a8e5f775a0bc25be2e54f3e2bd19' } else { '95f4edac5fb1a6b399d4e9ff9768fc5db629541c' }
+          if ($request.source_sha -cne $approved) {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -70,6 +71,7 @@ jobs:
           }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
       - name: Verify Windows build privately inside runner
+        if: steps.request.outputs.profile != 'hudfix'
         shell: pwsh
         env:
           EXPECTED_SHA: ${{ steps.request.outputs.sha }}
@@ -369,10 +371,11 @@ jobs:
           }
           if (!$okay) { throw 'UF_WINDOWS_REMAINING incomplete_or_failed' }
       - name: Isolate Windows startup audio and HUD failures without publishing private logs
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' && steps.request.outputs.profile == 'triage' }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && (steps.request.outputs.profile == 'triage' || steps.request.outputs.profile == 'hudfix') }}
         shell: pwsh
         env:
           EXPECTED_SHA: ${{ steps.request.outputs.sha }}
+          PROFILE: ${{ steps.request.outputs.profile }}
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
@@ -395,28 +398,30 @@ jobs:
             $combined = if (Test-Path -LiteralPath $log -PathType Leaf) { Get-Content -LiteralPath $log -Raw } else { $stdout.Result + [Environment]::NewLine + $stderr.Result }
             @{ Code=$p.ExitCode; Lines=@($combined -split '\r?\n') }
           }
-          try {
-            $archives = @(Get-ChildItem (Join-Path $source '.uf-tmp') -Filter 'UnbrokenFrontier-windows-x64-95f4edac5fb1.zip' -Recurse -File)
-            if ($archives.Count -ne 1) { throw 'archive' }
-            $extract = Join-Path $root 'game'
-            Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath $extract
-            $exe = Join-Path $extract 'UnbrokenFrontier.exe'
-            foreach ($arm in 'default','dummy') {
-              $flags = @('--windowed','--resolution','1280x720','--language','zh_CN','--rendering-method','gl_compatibility','--fixed-fps','30','--quit-after','120')
-              if ($arm -eq 'dummy') { $flags += @('--audio-driver','Dummy') }
-              $r = Run-Case $arm $exe $flags
-              $total=0; $wasapi=0
-              for ($i=0; $i -lt $r.Lines.Count; $i++) {
-                if ($r.Lines[$i] -cnotmatch '^\s*(SCRIPT ERROR|ERROR|Parse Error):') { continue }
-                if ($r.Lines[$i] -cmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )") { continue }
-                $total++
-                if ($r.Lines[$i] -match '\bWASAPI:' -or ($i+1 -lt $r.Lines.Count -and $r.Lines[$i+1] -match '^\s*at:.*audio_driver_wasapi\.cpp:[0-9]+\)')) { $wasapi++ }
+          if ($env:PROFILE -ne 'hudfix') {
+            try {
+              $archives = @(Get-ChildItem (Join-Path $source '.uf-tmp') -Filter 'UnbrokenFrontier-windows-x64-95f4edac5fb1.zip' -Recurse -File)
+              if ($archives.Count -ne 1) { throw 'archive' }
+              $extract = Join-Path $root 'game'
+              Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath $extract
+              $exe = Join-Path $extract 'UnbrokenFrontier.exe'
+              foreach ($arm in 'default','dummy') {
+                $flags = @('--windowed','--resolution','1280x720','--language','zh_CN','--rendering-method','gl_compatibility','--fixed-fps','30','--quit-after','120')
+                if ($arm -eq 'dummy') { $flags += @('--audio-driver','Dummy') }
+                $r = Run-Case $arm $exe $flags
+                $total=0; $wasapi=0
+                for ($i=0; $i -lt $r.Lines.Count; $i++) {
+                  if ($r.Lines[$i] -cnotmatch '^\s*(SCRIPT ERROR|ERROR|Parse Error):') { continue }
+                  if ($r.Lines[$i] -cmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )") { continue }
+                  $total++
+                  if ($r.Lines[$i] -match '\bWASAPI:' -or ($i+1 -lt $r.Lines.Count -and $r.Lines[$i+1] -match '^\s*at:.*audio_driver_wasapi\.cpp:[0-9]+\)')) { $wasapi++ }
+                }
+                $fallback = @($r.Lines | Where-Object { $_ -match 'audio driver.*[Dd]ummy|[Ff]alling back to (the )?[Dd]ummy' }).Count
+                $audioDevice = @($r.Lines | Where-Object { $_ -match 'WASAPI: init_output_device error\.' }).Count
+                Write-Output "UF_AUDIO_AB arm=$arm exit=$($r.Code) errors=$total wasapi=$wasapi init_output=$audioDevice fallback=$fallback"
               }
-              $fallback = @($r.Lines | Where-Object { $_ -match 'audio driver.*[Dd]ummy|[Ff]alling back to (the )?[Dd]ummy' }).Count
-              $audioDevice = @($r.Lines | Where-Object { $_ -match 'WASAPI: init_output_device error\.' }).Count
-              Write-Output "UF_AUDIO_AB arm=$arm exit=$($r.Code) errors=$total wasapi=$wasapi init_output=$audioDevice fallback=$fallback"
-            }
-          } catch { Write-Output 'UF_AUDIO_AB result=unavailable' }
+            } catch { Write-Output 'UF_AUDIO_AB result=unavailable' }
+          }
           $project = Join-Path $source 'godot'
           $cases = [ordered]@{
             hud = @('--headless','--language','en','--quit-after','8000','res://scenes/dev/acceptance_test.tscn','--','--uf-accept-mode=hud','--uf-save-slot=acceptance_hud',"--uf-head=$env:EXPECTED_SHA")
@@ -424,7 +429,19 @@ jobs:
             readability = @('--headless','--quit-after','10000','res://scenes/dev/readability_test.tscn','--',"--uf-head=$env:EXPECTED_SHA")
           }
           $okay = $true
-          foreach ($case in $cases.Keys) {
+          $selected = @($cases.Keys)
+          if ($env:PROFILE -ceq 'hudfix') {
+            try {
+              $importFlags = @('--path',$project,'--headless','--editor','--import')
+              $initial = Run-Case 'import_bootstrap' $env:UF_GODOT $importFlags
+              if ($initial.Code -ne 0) { throw 'bootstrap' }
+              $final = Run-Case 'import_verify' $env:UF_GODOT $importFlags
+              if ($final.Code -ne 0) { throw 'verify' }
+              Write-Output 'UF_HUD_TRIAGE import=result_ready'
+            } catch { throw 'UF_HUD_TRIAGE import=failed' }
+            $selected = @('hud')
+          }
+          foreach ($case in $selected) {
             try {
               $flags = @('--path',$project) + $cases[$case]
               $r = Run-Case $case $env:UF_GODOT $flags
