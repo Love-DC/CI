@@ -22,10 +22,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
-          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('gameplay','triage','hudfix','explore')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
+          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('gameplay','triage','hudfix','explore','needs')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          $approved = if ($request.profile -ceq 'explore') { 'f139c18d34ca30369c21d52ecefccb2727b4cb71' } elseif ($request.profile -ceq 'hudfix') { '3a3ff2acd449a8e5f775a0bc25be2e54f3e2bd19' } else { '95f4edac5fb1a6b399d4e9ff9768fc5db629541c' }
+          $approved = if ($request.profile -ceq 'needs') { '4a45e984147854d570e302d16996fac008055bef' } elseif ($request.profile -ceq 'explore') { 'f139c18d34ca30369c21d52ecefccb2727b4cb71' } elseif ($request.profile -ceq 'hudfix') { '3a3ff2acd449a8e5f775a0bc25be2e54f3e2bd19' } else { '95f4edac5fb1a6b399d4e9ff9768fc5db629541c' }
           if ($request.source_sha -cne $approved) {
             throw 'Source SHA not approved by this workflow revision.'
           }
@@ -71,7 +71,7 @@ jobs:
           }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
       - name: Verify Windows build privately inside runner
-        if: steps.request.outputs.profile != 'hudfix' && steps.request.outputs.profile != 'explore'
+        if: steps.request.outputs.profile != 'hudfix' && steps.request.outputs.profile != 'explore' && steps.request.outputs.profile != 'needs'
         shell: pwsh
         env:
           EXPECTED_SHA: ${{ steps.request.outputs.sha }}
@@ -371,7 +371,7 @@ jobs:
           }
           if (!$okay) { throw 'UF_WINDOWS_REMAINING incomplete_or_failed' }
       - name: Isolate Windows startup audio and HUD failures without publishing private logs
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' && (steps.request.outputs.profile == 'triage' || steps.request.outputs.profile == 'hudfix' || steps.request.outputs.profile == 'explore') }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && (steps.request.outputs.profile == 'triage' || steps.request.outputs.profile == 'hudfix' || steps.request.outputs.profile == 'explore' || steps.request.outputs.profile == 'needs') }}
         shell: pwsh
         env:
           EXPECTED_SHA: ${{ steps.request.outputs.sha }}
@@ -391,11 +391,13 @@ jobs:
             $info.Environment['APPDATA'] = $dir
             $info.Environment['LOCALAPPDATA'] = $dir
             $info.Environment['UF_CI_ISOLATED_PROFILE'] = $dir
+            $info.Environment['UF_CI_REST_FORAGE_PROFILE'] = $dir
             foreach ($x in (@('--log-file',$log) + $argsList)) { $info.ArgumentList.Add($x) }
             $p = [Diagnostics.Process]::Start($info)
             $stdout = $p.StandardOutput.ReadToEndAsync()
             $stderr = $p.StandardError.ReadToEndAsync()
-            if (!$p.WaitForExit(240000)) { $p.Kill($true); $p.WaitForExit(); throw 'timeout' }
+            $limit = if ($name.StartsWith('uf-ci-rest-forage-')) { 820000 } else { 240000 }
+            if (!$p.WaitForExit($limit)) { $p.Kill($true); $p.WaitForExit(); throw 'timeout' }
             $combined = if (Test-Path -LiteralPath $log -PathType Leaf) { Get-Content -LiteralPath $log -Raw } else { $stdout.Result + [Environment]::NewLine + $stderr.Result }
             @{ Code=$p.ExitCode; Lines=@($combined -split '\r?\n') }
           }
@@ -431,7 +433,7 @@ jobs:
           }
           $okay = $true
           $selected = @($cases.Keys)
-          if ($env:PROFILE -cin @('hudfix','explore')) {
+          if ($env:PROFILE -cin @('hudfix','explore','needs')) {
             try {
               $importFlags = @('--path',$project,'--headless','--editor','--import')
               $initial = Run-Case 'import_bootstrap' $env:UF_GODOT $importFlags
@@ -455,6 +457,34 @@ jobs:
               if ($r.Code -ne 0 -or $rows.Count -ne 1 -or $rows[0] -cne 'UF_GROUND_ACCEPT 32/32 viewport=(900, 600)' -or $errors -ne 0) { throw 'not passed' }
               return
             } catch { throw 'UF_WINDOWS_EXPLORE gate_failed' }
+          }
+          if ($env:PROFILE -ceq 'needs') {
+            try {
+              $flags = @('--path',$project,'--windowed','--resolution','1280x720','--audio-driver','Dummy','--rendering-method','gl_compatibility','--max-fps','60','--script','res://scripts/dev/test_resident_needs_resume.gd')
+              $r = Run-Case ('uf-ci-rest-forage-' + [guid]::NewGuid().ToString('N')) $env:UF_GODOT $flags
+              $pattern = '^UF_RESIDENT_NEEDS_RESUME ([0-9]{1,3})/([0-9]{1,3})$'
+              $rows = @($r.Lines | Where-Object { $_ -cmatch $pattern })
+              $result = 'missing'
+              if ($rows.Count -eq 1 -and $rows[0] -cmatch $pattern) { $result = "$($Matches[1])/$($Matches[2])" }
+              $errors = @($r.Lines | Where-Object { $_ -cmatch '^(SCRIPT ERROR|ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" }).Count
+              $categories = [ordered]@{
+                menu = '^FAIL (formal menu button |official menu loads)'
+                scouting = '^FAIL (natural approach |scout actually reaches)'
+                setup = '^FAIL (controlled |fresh colony |natural trees designated)'
+                work_before = '^FAIL real work before hunger and rest$'
+                eat = '^FAIL resident independently fetches'
+                sleep = '^FAIL resident automatically sleeps'
+                wake = '^FAIL automatic sleep restores'
+                work_resume = '^FAIL resident autonomously resumes'
+                stale_claim = '^FAIL resident does not retain'
+              }
+              foreach ($entry in $categories.GetEnumerator()) {
+                if ($r.Lines -cmatch $entry.Value) { Write-Output "UF_WINDOWS_NEEDS failed_group=$($entry.Key)" }
+              }
+              Write-Output "UF_WINDOWS_NEEDS exit=$($r.Code) assertions=$result markers=$($rows.Count) errors=$errors"
+              if ($r.Code -ne 0 -or $rows.Count -ne 1 -or $rows[0] -cne 'UF_RESIDENT_NEEDS_RESUME 22/22' -or $errors -ne 0) { throw 'not passed' }
+              return
+            } catch { throw 'UF_WINDOWS_NEEDS gate_failed' }
           }
           foreach ($case in $selected) {
             try {
