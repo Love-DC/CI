@@ -524,11 +524,11 @@ jobs:
           
           func run() -> void:
           	var host := Node.new()
-	root.add_child(host)
-	var panel := load("res://scripts/dev/phase1_hud.gd").new() as CanvasLayer
-	host.add_child(panel)
-	for i in range(12):
-		await process_frame
+          	root.add_child(host)
+          	var panel := load("res://scripts/dev/phase1_hud.gd").new() as CanvasLayer
+          	host.add_child(panel)
+          	for i in range(12):
+          		await process_frame
           	var total := 0
           	var passed := 0
           	total += 1
