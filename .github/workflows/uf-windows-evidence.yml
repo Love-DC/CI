@@ -267,6 +267,7 @@ jobs:
             if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'exe missing' }
           } catch { throw 'UF_PACKAGED_ENTRY setup_failed' }
           $allowed = @('entry_project_boots_into_the_main_menu','entry_menu_starts_the_colony_world','entry_new_game_button_is_visible','entry_new_game_enters_the_colony_world','entry_colony_session_is_live','entry_world_has_colonists','entry_helper_parked_on_idle_identity','entry_world_starts_without_planks','entry_hud_is_present','entry_guide_uses_the_active_save_slot','entry_guide_dismissal_is_persisted_for_the_slot','entry_guide_is_hidden_after_dismissal','entry_build_button_visible','entry_architect_opened_by_click','entry_workshop_row_is_in_the_menu','entry_workshop_selected_by_key','entry_workshop_blueprint_placed','entry_architect_closed_by_key','entry_material_pile_seeded','entry_workshop_completed_by_real_work','entry_worker_hands_free_before_the_order','entry_output_crate_placed','entry_production_action_offered','entry_order_started_by_context_menu','entry_worker_fetched_log_for_the_order','entry_plank_produced_by_the_workshop','entry_plank_is_drawn_on_the_map','entry_production_visible_in_the_hud','entry_batch_stopped_with_spare_log','entry_plank_enters_existing_storage','entry_units_conserved','entry_exactly_one_plank','entry_save_commits_the_colony','entry_load_boots_into_the_main_menu','entry_load_menu_button_is_visible','entry_load_enters_the_colony_world','entry_load_autoloads_the_saved_slot','entry_load_hud_is_present','entry_load_guide_uses_the_restored_save_slot','entry_load_keeps_dismissed_guide_hidden','entry_load_restores_completed_workshop','entry_load_restores_wood_storage','entry_load_restores_produced_plank_in_storage','entry_load_restores_world_time')
+          $anyEngineError = $false
           foreach ($name in 'entry-smoke','entry-load-smoke') {
             try {
               $log = Join-Path $private "$name.log"
@@ -287,13 +288,35 @@ jobs:
               $pattern = "^\[UF_SUITE_RESULT\] suite=$name total=([1-9]\d*) passed=\1 failed=0 ok=true$"
               $kind = if ($bad -cmatch '^SCRIPT ERROR:') { 'script' } elseif ($bad -cmatch '^Parse Error:') { 'parse' } elseif ($bad.Count -gt 0) { 'engine' } else { 'none' }
               Write-Output "UF_PACKAGED_DIAG case=$name exit=$($proc.ExitCode) markers=$($marker.Count) errors=$($bad.Count) kind=$kind"
-              if ($proc.ExitCode -ne 0 -or $marker.Count -ne 1 -or $bad.Count -ne 0 -or $marker[0] -cnotmatch $pattern) { throw 'invalid or failing result' }
-              $checks = [int]$Matches[1]
+              $markerPass = $marker.Count -eq 1 -and $marker[0] -cmatch $pattern
+              $checks = if ($markerPass) { [int]$Matches[1] } else { 0 }
+              $markerIndex = if ($marker.Count -eq 1) { [array]::IndexOf($lines,$marker[0]) } else { -1 }
+              foreach ($e in $bad) {
+                $class = switch -regex ($e) {
+                  'HTTP |TCP|SSL' { 'network'; break }
+                  'ObjectDB|RID|[Oo]rphan|still in use|[Ll]eak' { 'cleanup'; break }
+                  'WorldSave|[Ss]ave|user://' { 'save_or_profile'; break }
+                  'GDExtension|DLL|dynamic library' { 'extension'; break }
+                  'translation|locale' { 'translation'; break }
+                  'OpenGL|Vulkan|[Ww]indow|[Ss]creen' { 'display'; break }
+                  'Audio|WASAPI' { 'audio'; break }
+                  'Capture not registered|Beehave' { 'addon_capture'; break }
+                  'ERROR: Condition|Parameter .* is null' { 'engine_condition'; break }
+                  'Could not load|Cannot open|Failed loading|File not found|resource' { 'resource'; break }
+                  default { 'other' }
+                }
+                $phase = if ($markerIndex -lt 0) { 'unknown' } elseif ([array]::IndexOf($lines,$e) -lt $markerIndex) { 'before_marker' } else { 'after_marker' }
+                Write-Output "UF_PACKAGED_ERROR_CATEGORY case=$name category=$class phase=$phase"
+              }
+              if ($proc.ExitCode -ne 0 -or !$markerPass) { throw 'invalid or failing result' }
+              if ($bad.Count -gt 0) { $anyEngineError = $true }
             } catch { throw "UF_PACKAGED_ENTRY case=$name result=failed" }
-            Write-Output "UF_PACKAGED_ENTRY case=$name result=passed checks=$checks"
+            Write-Output "UF_PACKAGED_ENTRY case=$name assertions=passed checks=$checks"
           }
+          if ($anyEngineError) { throw 'UF_PACKAGED_ENTRY gate=failed_due_to_engine_errors' }
 
-      - name: Verify existing Windows core and player-entry suites privately
+
+      - name: Verify remaining Windows HUD, Food and Site suites privately
         if: ${{ !cancelled() && steps.provision.outcome == 'success' && steps.request.outputs.profile == 'gameplay' }}
         shell: pwsh
         env:
@@ -301,34 +324,47 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
-          if ((& git -C $source rev-parse HEAD 2>$null) -cne $env:EXPECTED_SHA) { throw 'UF_WINDOWS_GAMEPLAY checkout_mismatch' }
-          $private = Join-Path $env:RUNNER_TEMP 'uf-windows-gameplay-private'
-          $out = Join-Path $private 'results'
+          if ((& git -C $source rev-parse HEAD 2>$null) -cne $env:EXPECTED_SHA) { throw 'UF_WINDOWS_REMAINING checkout_mismatch' }
+          $private = Join-Path $env:RUNNER_TEMP 'uf-windows-remaining-private'
           New-Item -Path $private -ItemType Directory | Out-Null
           $check = Join-Path $source 'tools/check-colony.ps1'
-          $argsList = @('-NoProfile','-NonInteractive','-File',('"' + $check + '"'),'-Suite','All','-Gui',
-            '-Godot',('"' + $env:UF_GODOT + '"'),'-OutputRoot',('"' + $out + '"'))
-          try {
-            $proc = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -ArgumentList $argsList -WorkingDirectory $source -Wait -PassThru `
-              -RedirectStandardOutput (Join-Path $private 'stdout.txt') -RedirectStandardError (Join-Path $private 'stderr.txt')
-            $summaries = @(Get-ChildItem -LiteralPath $out -Filter 'summary.json' -Recurse -File -ErrorAction SilentlyContinue)
-            if ($summaries.Count -ne 1) { throw 'bad result count' }
-            $s = Get-Content -LiteralPath $summaries[0].FullName -Raw | ConvertFrom-Json
-            if ($s.head -cne $env:EXPECTED_SHA -or $s.suite -cne 'All' -or $s.gui -ne $true -or $s.engine -notmatch '^4\.7\.2\.stable(?:\.|$)') { throw 'bad identity' }
-          } catch { throw 'UF_WINDOWS_GAMEPLAY missing_or_invalid_summary' }
-          $names = @('import','health_state','underground_ledger','power_grid','power_grid_integration','progress_units','tech_catalog','industrial_survival','cargo','hud','hud_full','readability','farming','growing','cooking','dining','recovery','site_edges','site_queue','site_prepare','site_verify','entry-smoke','entry-load-smoke')
-          $observed = @($s.suites)
-          $ok = $true
-          for ($i = 0; $i -lt $names.Count; $i++) {
-            if ($i -ge $observed.Count) { $ok = $false; break }
-            $row = $observed[$i]
-            if ($row.name -cne $names[$i]) { throw 'UF_WINDOWS_GAMEPLAY unexpected_case' }
-            if ($row.ok -ne $true -or $row.timeout -eq $true -or $row.exit -ne 0 -or ($i -gt 0 -and [int]$row.total -le 0)) {
-              Write-Output ("UF_WINDOWS_GAMEPLAY case={0} result=failed" -f $names[$i])
-              $ok = $false
-              break
-            }
-            Write-Output ("UF_WINDOWS_GAMEPLAY case={0} result=pass checks={1}" -f $names[$i], [int]$row.total)
+          $expected = @{
+            Hud = @('import','hud','hud_full','readability')
+            Food = @('import','farming','growing','cooking','dining','recovery')
+            Site = @('import','site_edges','site_queue','site_prepare','site_verify')
           }
-          if (-not $ok -or $observed.Count -ne $names.Count -or $proc.ExitCode -ne 0 -or $s.ok -ne $true) { throw 'UF_WINDOWS_GAMEPLAY incomplete_or_failed' }
-          Write-Output 'UF_WINDOWS_GAMEPLAY all=passed'
+          $okay = $true
+          foreach ($suite in 'Hud','Food','Site') {
+            $out = Join-Path $private $suite
+            $a = @('-NoProfile','-NonInteractive','-File',('"' + $check + '"'),'-Suite',$suite,
+              '-Godot',('"' + $env:UF_GODOT + '"'),'-OutputRoot',('"' + $out + '"'))
+            try {
+              $proc = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -ArgumentList $a -WorkingDirectory $source -Wait -PassThru -RedirectStandardOutput (Join-Path $private "$suite-out.txt") -RedirectStandardError (Join-Path $private "$suite-err.txt")
+              $summaries = @(Get-ChildItem -LiteralPath $out -Filter 'summary.json' -Recurse -File -ErrorAction SilentlyContinue)
+              if ($summaries.Count -ne 1) { throw 'bad result count' }
+              $s = Get-Content -LiteralPath $summaries[0].FullName -Raw | ConvertFrom-Json
+              if ($s.head -cne $env:EXPECTED_SHA -or $s.suite -cne $suite -or $s.engine -notmatch '^4\.7\.2\.stable(?:\.|$)') { throw 'bad identity' }
+              $names = $expected[$suite]
+              $rows = @($s.suites)
+              for ($i = 0; $i -lt $rows.Count; $i++) {
+                $row = $rows[$i]
+                if ($i -ge $names.Count -or $row.name -cne $names[$i]) { throw 'bad case' }
+                $label = $names[$i]
+                if ($row.ok -ne $true -or $row.timeout -eq $true -or $row.exit -ne 0 -or ($i -gt 0 -and [int]$row.total -le 0)) {
+                  $errors = @($row.diagnostics | Where-Object { $_ -cmatch '^(SCRIPT ERROR|ERROR|Parse Error):' })
+                  $log = Join-Path $summaries[0].DirectoryName "$label.log"
+                  $markers = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_ -cmatch '^\[(MVP03_HUD_RESULT|UF_SUITE_RESULT|READ_RESULT|FARMING_RESULT|GROWING_RESULT|COOKING_RESULT|DINING_RESULT|RECOVERY_RESULT)\]' })
+                  $kind = if ($errors -cmatch 'load failed: save file missing') { 'missing_slot' } elseif ($errors -cmatch '^SCRIPT ERROR:') { 'script' } elseif ($errors.Count -gt 0) { 'engine' } else { 'none' }
+                  Write-Output "UF_WINDOWS_REMAINING case=$label result=failed exit=$($row.exit) checks=$([int]$row.total) markers=$($markers.Count) errors=$($errors.Count) kind=$kind"
+                  $okay = $false
+                } else {
+                  Write-Output ("UF_WINDOWS_REMAINING case={0} result=pass checks={1}" -f $label,[int]$row.total)
+                }
+              }
+              if ($proc.ExitCode -ne 0 -or $rows.Count -ne $names.Count -or $s.ok -ne $true) { $okay = $false }
+            } catch {
+              Write-Output "UF_WINDOWS_REMAINING suite=$suite invalid_summary"
+              $okay = $false
+            }
+          }
+          if (!$okay) { throw 'UF_WINDOWS_REMAINING incomplete_or_failed' }
