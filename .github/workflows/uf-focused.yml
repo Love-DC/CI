@@ -1,19 +1,19 @@
-name: UF resident identities and mouse acceptance
+name: UF #260 exact refuel and cold resume
 on:
   push:
-    branches: [ci/uf-resident-identities-exact]
+    branches: [ci/uf-260-restock-f5-exact]
     paths: ['.github/workflows/uf-focused.yml']
 permissions:
   contents: read
 concurrency:
-  group: uf-resident-identities-exact
+  group: uf-260-restock-f5-exact
   cancel-in-progress: false
 jobs:
-  narrow-window:
+  refuel-resume:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
-      SOURCE_SHA: 10e4cc0b5b8f3c7f7fab484e805da066bdb9aedb
+      SOURCE_SHA: ff46641dcc3a902ffbd9f4738a063f8d7f0d87d8
       LIBGL_ALWAYS_SOFTWARE: '1'
     steps:
       - uses: actions/checkout@v4
@@ -21,47 +21,48 @@ jobs:
           persist-credentials: false
       - name: Prepare exact source and Godot
         run: |
-          git clone --quiet --depth 1 --branch dot/uf-resident-identities-delivery https://github.com/Love-DC/Unbroken-Frontier.git source
+          git clone --quiet --depth 1 --branch dot/uf-260-restock-f5-current https://github.com/Love-DC/Unbroken-Frontier.git source
           test "$(git -C source rev-parse HEAD)" = "$SOURCE_SHA"
           echo "Verified source SHA: $SOURCE_SHA"
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb xauth
           curl -fsSL --retry 3 https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -o "$RUNNER_TEMP/engine.zip"
           unzip -q "$RUNNER_TEMP/engine.zip" -d "$RUNNER_TEMP"
-      - name: Run original resident HUD acceptance in X11
+      - name: Refuel, real F5 cold resume, and rejected archives
         run: |
           engine="$RUNNER_TEMP/Godot_v4.7.2-stable_linux.x86_64"
-          export HOME="$(mktemp -d /tmp/uf-hud-dock.XXXXXXXX)"
-          export XDG_DATA_HOME="$HOME" XDG_CONFIG_HOME="$HOME/config" XDG_CACHE_HOME="$HOME/cache"
-          "$engine" --headless --editor --path source/godot --import > "$RUNNER_TEMP/import.log" 2>&1
-          set +e
-          timeout 180 xvfb-run -a -s "-screen 0 1600x900x24" "$engine" --audio-driver Dummy --path source/godot --resolution 900x600 --rendering-method gl_compatibility --script "$PWD/source/tools/test_hud_dock.gd" -- "$RUNNER_TEMP/uf-hud-dock" > "$RUNNER_TEMP/hud.log" 2>&1
-          status=$?
-          set -e
-          tail -120 "$RUNNER_TEMP/hud.log"
-          test "$status" = 0
-          test "$(grep -Fxc 'HUD WINDOW OK' "$RUNNER_TEMP/hud.log")" = 1
-          ! grep -Eq '^(FAIL |SCRIPT ERROR:|ERROR:)|Parse Error' "$RUNNER_TEMP/hud.log"
-      - name: Run native mouse priority and single assignment modes
-        shell: bash
-        run: |
-          engine="$RUNNER_TEMP/Godot_v4.7.2-stable_linux.x86_64"
-          for mode in priority assignment; do
-            export HOME="$(mktemp -d /tmp/uf-work-first-mouse.XXXXXXXX)"
+          profile() {
+            export HOME="$1"
             export XDG_DATA_HOME="$HOME" XDG_CONFIG_HOME="$HOME/config" XDG_CACHE_HOME="$HOME/cache"
-            args=()
-            marker='UF_WORK_MOUSE_PRIORITIES passed=12 total=12'
-            if [[ "$mode" == assignment ]]; then
-              args=(-- --uf-work-mouse-assign)
-              marker='UF_WORK_MOUSE_ASSIGN passed=9 total=9'
-            fi
-            log="$RUNNER_TEMP/uf-mouse-$mode.log"
-            set +e
-            timeout 180 xvfb-run -a -s "-screen 0 1600x900x24" "$engine" --audio-driver Dummy --path source/godot --resolution 900x600 --rendering-method gl_compatibility --script res://scripts/dev/test_work_mouse_priorities.gd "${args[@]}" > "$log" 2>&1
-            status=$?
-            set -e
-            tail -100 "$log"
-            test "$status" = 0
-            test "$(grep -Fxc "$marker" "$log")" = 1
-            ! grep -Eq '^(GROUP_INPUT FAIL |SCRIPT ERROR:|ERROR:)|Parse Error' "$log"
-          done
+          }
+          check() {
+            local mode="$1" count="$2" passed="$3" failed="$4" ok="$5" expected="$6" caseid="$7"
+            local log="$RUNNER_TEMP/$caseid.log" status=0
+            timeout 180 "$engine" --headless --audio-driver Dummy --path source/godot --fixed-fps 30 res://scenes/dev/production_test.tscn -- --uf-production-mode="$mode" --uf-suite-id="$caseid" >"$log" 2>&1 || status=$?
+            grep -E '^\[(FAIL|PASS|UF_SUITE_RESULT)\]|^(SCRIPT ERROR:|ERROR:)' "$log" | cut -c1-200 || true
+            test "$status" = "$expected"
+            test "$(grep -Fxc "[UF_SUITE_RESULT] suite=$caseid total=$count passed=$passed failed=$failed ok=$ok" "$log")" = 1
+            test "$(grep -Fc '[UF_SUITE_RESULT]' "$log")" = 1
+            ! grep -Eq '^(SCRIPT ERROR:|ERROR:)|Parse Error' "$log"
+          }
+          profile "$(mktemp -d /tmp/uf-restock-import-XXXXXXXX)"
+          "$engine" --headless --audio-driver Dummy --editor --path source/godot --import > "$RUNNER_TEMP/import.log" 2>&1
+          if grep -Eq 'SCRIPT ERROR:|Parse Error' "$RUNNER_TEMP/import.log"; then grep -E 'SCRIPT ERROR:|Parse Error' "$RUNNER_TEMP/import.log"; exit 1; fi
+          profile "$(mktemp -d /tmp/uf-restock-XXXXXXXX)"
+          check industrial_restock 9 9 0 true 0 restock_normal
+          original="$(mktemp -d /tmp/uf-restock-cut-XXXXXXXX)"
+          profile "$original"
+          check industrial_restock_prepare 8 8 0 true 0 restock_prepare
+          check industrial_restock_verify 8 8 0 true 0 restock_verify
+          wrong="$(mktemp -d /tmp/uf-restock-wrong-XXXXXXXX)"
+          cp -a "$original/." "$wrong/"
+          profile "$wrong"
+          check industrial_restock_verify 1 0 1 false 1 restock_wrong_profile
+          grep -Fq '[FAIL] restock_cut_requires_isolated_prior_witness' "$RUNNER_TEMP/restock_wrong_profile.log"
+          changed="$(mktemp -d /tmp/uf-restock-cut-XXXXXXXX)"
+          cp -a "$original/." "$changed/"
+          profile "$changed"
+          archive="$HOME/godot/app_userdata/Unbroken Frontier/saves/uf_industrial_restock/world.json"
+          printf '\n' >> "$archive"
+          seal="$(sha256sum "$archive")"
+          check industrial_restock_verify 1 0 1 false 1 restock_changed_archive
+          grep -Fq '[FAIL] restock_cut_guard_matches_cold_process_and_archive' "$RUNNER_TEMP/restock_changed_archive.log"
+          test "$(sha256sum "$archive")" = "$seal"
