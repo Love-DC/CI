@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'gameplay') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne 'd399a364ff81458d3d46657927525cea6d3894eb') {
+          if ($request.source_sha -cne '259cc9304017ab76657735e47219ee1a7fc7c86b') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -69,33 +69,31 @@ jobs:
             throw 'Expected Windows editor or release template missing.'
           }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
-      - name: Verify dining save and independent Continue in native Windows
+      - name: Verify native Windows resident box cancel and right-click movement
         shell: pwsh
         env:
-          EXPECTED_SHA: d399a364ff81458d3d46657927525cea6d3894eb
+          EXPECTED_SHA: 259cc9304017ab76657735e47219ee1a7fc7c86b
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
           if ((git -C $source rev-parse HEAD) -cne $env:EXPECTED_SHA) { throw 'Exact checkout differs.' }
           $project = Join-Path $source 'godot'
-          $tmp = Join-Path $env:RUNNER_TEMP ('uf-dining-evidence-' + [guid]::NewGuid().ToString('N'))
+          $tmp = Join-Path $env:RUNNER_TEMP ('uf-box-evidence-' + [guid]::NewGuid().ToString('N'))
           $env:APPDATA = (New-Item -ItemType Directory -Path (Join-Path $tmp 'import') -Force).FullName
           foreach ($i in 1..2) {
             $import = Join-Path $tmp "import-$i.log"
             & $env:UF_GODOT --headless --audio-driver Dummy --path $project --editor --import *> $import
-            if ($LASTEXITCODE -ne 0 -or ($i -eq 2 -and (Select-String -LiteralPath $import -Pattern '^(SCRIPT ERROR|ERROR|Parse Error):'))) { throw 'Dining source import failed.' }
+            if ($LASTEXITCODE -ne 0 -or ($i -eq 2 -and (Select-String -LiteralPath $import -Pattern '^(SCRIPT ERROR|ERROR|Parse Error):'))) { throw 'Box selection source import failed.' }
           }
-          $env:APPDATA = (New-Item -ItemType Directory -Path (Join-Path $tmp ('uf-dining-restart-' + [guid]::NewGuid().ToString('N')))).FullName
+          $env:APPDATA = (New-Item -ItemType Directory -Path (Join-Path $tmp ('uf-box-right-cancel-' + [guid]::NewGuid().ToString('N')))).FullName
           $env:UF_CI_ISOLATED_PROFILE = $env:APPDATA
-          foreach ($phase in 'create','reload') {
-            $log = Join-Path $tmp "$phase.log"
-            $args = @('--audio-driver','Dummy','--log-file',('"' + $log + '"'),'--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--script','res://scripts/dev/test_dining_save_restart.gd','--',"--uf-dining-$phase")
-            $p = Start-Process -FilePath $env:UF_GODOT -WorkingDirectory $project -PassThru -ArgumentList $args
-            if (!$p.WaitForExit(180000)) { $p.Kill($true); throw 'Dining save/reload timed out.' }
-            $p.Refresh()
-            Write-Output "UF_DINING_RESTART phase=$phase exit=$($p.ExitCode)"
-            $lines = @(Get-Content -LiteralPath $log)
-            $marker = @($lines | Where-Object { $_ -cmatch '^\[DINING_RESTART_RESULT\] phase=(create|reload) passed=[0-9]+ total=[0-9]+ failed=[0-9]+$' })
-            $marker | Write-Output
-            if ($p.ExitCode -ne 0 -or $marker.Count -ne 1 -or $marker[0] -cne "[DINING_RESTART_RESULT] phase=$phase passed=11 total=11 failed=0" -or @($lines | Where-Object { $_ -cmatch '^(SCRIPT ERROR|ERROR|Parse Error):' }).Count) { throw "Dining $phase failed strict acceptance." }
-          }
+          $log = Join-Path $tmp 'native-food.log'
+          $args = @('--audio-driver','Dummy','--log-file',('"' + $log + '"'),'--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--script','res://scripts/dev/test_resident_box_right_cancel.gd','--','--uf-box-right-cancel')
+          $p = Start-Process -FilePath $env:UF_GODOT -WorkingDirectory $project -PassThru -ArgumentList $args
+          if (!$p.WaitForExit(180000)) { $p.Kill($true); throw 'Native food card timed out.' }
+          $p.Refresh()
+          Write-Output "UF_BOX_RIGHT_CANCEL exit=$($p.ExitCode)"
+          $lines = @(Get-Content -LiteralPath $log)
+          $marker = @($lines | Where-Object { $_ -cmatch '^UF_BOX_RIGHT_CANCEL passed=[0-9]+ total=[0-9]+$' })
+          $marker | Write-Output
+          if ($p.ExitCode -ne 0 -or $marker.Count -ne 1 -or $marker[0] -cne 'UF_BOX_RIGHT_CANCEL passed=7 total=7' -or @($lines | Where-Object { $_ -cmatch '^(SCRIPT ERROR|ERROR|Parse Error):' }).Count) { throw 'Native RTS box and right-click did not pass strict acceptance.' }
