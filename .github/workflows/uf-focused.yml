@@ -58,6 +58,32 @@ jobs:
               } | Group-Object | ForEach-Object { "$($_.Name)=$($_.Count)" })
               Write-Host ('Generated sidecar kinds: ' + ($extensions -join ', '))
             }
+            $rows = @(git -C $source -c core.quotePath=false status --porcelain=v1 --untracked-files=all)
+            if ($LASTEXITCODE -ne 0) { throw 'Failed reading checkout status.' }
+            $reasons = @{}
+            foreach ($row in $rows) {
+              $reason = 'tracked-change'
+              if ($row.StartsWith('?? ')) {
+                $reason = 'untracked-path'
+                if ($row -cmatch '^\?\? (godot/[^"\\]+)$') {
+                  $path = $Matches[1]
+                  $owner = $null
+                  if ($path -cmatch '\.(gd|gdshader)\.uid$') { $owner = $path.Substring(0,$path.Length-4) }
+                  elseif ($path -cmatch '\.(svg|png|jpg|jpeg|webp|wav|ogg|mp3|ttf|otf|csv|glb|gltf)\.import$') { $owner = $path.Substring(0,$path.Length-7) }
+                  $reason = 'unknown-sidecar-extension'
+                  if ($owner) {
+                    git -C $source ls-files --error-unmatch -- ":(literal)$owner" *> $null
+                    $reason = if ($LASTEXITCODE -eq 0) { 'recognized-sidecar' } else { 'owner-not-tracked' }
+                  }
+                }
+              }
+              $reasons[$reason] = 1 + [int]$reasons[$reason]
+              if ($reason -ne 'recognized-sidecar' -and $reasons[$reason] -le 5) {
+                # The runner contains only public project files; never print file contents or user/profile paths.
+                Write-Host "Checkout delta $reason $row"
+              }
+            }
+            foreach ($reason in $reasons.Keys) { Write-Host ("Checkout count {0}={1}" -f $reason,$reasons[$reason]) }
             throw 'Exact Rules command did not pass.'
           }
           $summary = Get-ChildItem -LiteralPath (Join-Path $env:TEMP 'UF-checks') -Recurse -Filter summary.json | Where-Object {
