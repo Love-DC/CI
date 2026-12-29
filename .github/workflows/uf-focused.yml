@@ -1,19 +1,19 @@
-name: UF builder HUD diagnostic
+name: UF resident HUD three-window acceptance
 on:
   push:
-    branches: [ci/uf-hud-builder-diagnose]
-    paths: ['requests/uf-hud-builder-diagnose.gd']
+    branches: [ci/uf-resident-hud-exact]
+    paths: ['.github/workflows/uf-focused.yml']
 permissions:
   contents: read
 concurrency:
-  group: uf-builder-hud-diagnose
+  group: uf-resident-hud-exact
   cancel-in-progress: false
 jobs:
   narrow-window:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
-      SOURCE_SHA: 28bca3a4dd476ff9277a8dc79de85f47b51d65c7
+      SOURCE_SHA: f967a9afa4e49ce25c780ad69f3196b86dc88f93
       LIBGL_ALWAYS_SOFTWARE: '1'
     steps:
       - uses: actions/checkout@v4
@@ -21,27 +21,24 @@ jobs:
           persist-credentials: false
       - name: Prepare exact source and Godot
         run: |
-          git clone --quiet --depth 1 --branch ui/uf-hud-strip https://github.com/Love-DC/Unbroken-Frontier.git source
+          git clone --quiet --depth 1 --branch ui/uf-resident-catalog https://github.com/Love-DC/Unbroken-Frontier.git source
           test "$(git -C source rev-parse HEAD)" = "$SOURCE_SHA"
           echo "Verified source SHA: $SOURCE_SHA"
           sudo apt-get update -qq
           sudo apt-get install -y -qq xvfb xauth
           curl -fsSL --retry 3 https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -o "$RUNNER_TEMP/engine.zip"
           unzip -q "$RUNNER_TEMP/engine.zip" -d "$RUNNER_TEMP"
-      - name: Capture only builder authority and HUD assertions
+      - name: Run original resident HUD acceptance in X11
         run: |
           engine="$RUNNER_TEMP/Godot_v4.7.2-stable_linux.x86_64"
-          export HOME="$(mktemp -d /tmp/uf-builder-en-route.XXXXXXXX)"
-          export XDG_DATA_HOME="$HOME" XDG_CONFIG_HOME="$HOME" XDG_CACHE_HOME="$HOME"
-          cp requests/uf-hud-builder-diagnose.gd source/godot/scripts/dev/test_named_builder_en_route_window.gd
-          "$engine" --headless --editor --path source/godot --import > "$RUNNER_TEMP/uf-import.log" 2>&1
+          export HOME="$(mktemp -d /tmp/uf-hud-dock.XXXXXXXX)"
+          export XDG_DATA_HOME="$HOME" XDG_CONFIG_HOME="$HOME/config" XDG_CACHE_HOME="$HOME/cache"
+          "$engine" --headless --editor --path source/godot --import > "$RUNNER_TEMP/import.log" 2>&1
           set +e
-          timeout 150 xvfb-run -a -s "-screen 0 1280x800x24" "$engine" --audio-driver Dummy --path source/godot --resolution 900x600 --rendering-method gl_compatibility --script res://scripts/dev/test_named_builder_en_route_window.gd -- --builder-en-route > "$RUNNER_TEMP/uf-builder.log" 2>&1
+          timeout 180 xvfb-run -a -s "-screen 0 1600x900x24" "$engine" --audio-driver Dummy --path source/godot --resolution 900x600 --rendering-method gl_compatibility --script "$PWD/source/tools/test_hud_dock.gd" -- "$RUNNER_TEMP/uf-hud-dock" > "$RUNNER_TEMP/hud.log" 2>&1
           status=$?
           set -e
-          grep -E '^(UF_DIAG|UF_BUILDER_STAGE|UF_BUILDER_EN_ROUTE|BUILDER_EN_ROUTE)' "$RUNNER_TEMP/uf-builder.log" || true
-          errors=$(grep -Ec '^SCRIPT ERROR:|Parse Error' "$RUNNER_TEMP/uf-builder.log" || true)
-          printf 'fixture_exit=%d engine_script_errors=%s\n' "$status" "$errors"
-          test "$errors" = 0
-          grep -Fx 'UF_BUILDER_EN_ROUTE phase=new passed=8 total=8' "$RUNNER_TEMP/uf-builder.log"
-          exit "$status"
+          tail -120 "$RUNNER_TEMP/hud.log"
+          test "$status" = 0
+          test "$(grep -Fxc 'HUD WINDOW OK' "$RUNNER_TEMP/hud.log")" = 1
+          ! grep -Eq '^(FAIL |SCRIPT ERROR:|ERROR:)|Parse Error' "$RUNNER_TEMP/hud.log"
