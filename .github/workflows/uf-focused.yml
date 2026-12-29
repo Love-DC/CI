@@ -13,7 +13,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 15
     env:
-      EXPECTED_SHA: 1b1b6dc85d1b4852963b23267139a17f1a4ced4a
+      EXPECTED_SHA: 30cbcd6e16753d5d498d51ad10de19bf732e48dc
     steps:
       - uses: actions/checkout@v4
         with:
