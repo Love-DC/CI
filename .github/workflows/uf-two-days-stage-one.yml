@@ -58,7 +58,7 @@ jobs:
             $stdout = Join-Path $work 'out.txt'
             $stderr = Join-Path $work 'err.txt'
             $stage = 'probe'
-            $cli = @('-NoProfile','-NonInteractive','-File',('"' + $script + '"'),'-ExpectedSourceSha',$env:UF_EXPECTED_SHA,'-GodotArchive',('"' + $archive + '"'),'-IncludeFirstNight')
+            $cli = @('-NoProfile','-NonInteractive','-File',('"' + $script + '"'),'-ExpectedSourceSha',$env:UF_EXPECTED_SHA,'-GodotArchive',('"' + $archive + '"'),'-IncludeFirstNight','-IncludeDayTwo','-IncludePreventiveReserve')
             $process = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -ArgumentList $cli -WorkingDirectory $source -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
             if (-not $process.WaitForExit(2520000)) {
               try { $process.Kill($true) } catch {}
@@ -66,8 +66,8 @@ jobs:
             }
             $process.Refresh()
             $lines = @(Get-Content -LiteralPath $stdout)
-            $expected = @('import','stocked','stocked_cold','eaten','eaten_cold','first_night','bed_checkpoint','first_night_cold','bed_checkpoint_read_only','terminal')
-            $knownFailures = @('import','stocked','stocked_cold','eaten','eaten_cold','first_night','first_night_cold','terminal')
+            $expected = @('import','stocked','stocked_cold','eaten','eaten_cold','first_night','bed_checkpoint','first_night_cold','bed_checkpoint_read_only','preventive_reserve','preventive_reserve_cold','farm_replant','two_day_cold','terminal')
+            $knownFailures = @('import','stocked','stocked_cold','eaten','eaten_cold','first_night','first_night_cold','preventive_reserve','preventive_reserve_cold','farm_replant','two_day_cold','terminal')
             $all = $true
             foreach ($id in $expected) {
               $ok = 'UF_TWO_DAY {0}=true' -f $id
@@ -99,6 +99,47 @@ jobs:
               )
               if ($mealReasons.Count -eq 1) { Write-Output $mealReasons[0] }
               if ($mealPhases.Count -eq 1) { Write-Output $mealPhases[0] }
+            }
+            $diagnostics = @()
+            foreach ($reason in @('launch_failed','timeout','missing_marker','probe_failed','refused','other_exit')) {
+              $diagnostics += 'UF_PREVENTIVE_RESERVE_DIAG {0}' -f $reason
+            }
+            foreach ($phase in 1..10) {
+              $diagnostics += 'UF_PREVENTIVE_RESERVE_ASSERT phase={0} result=pass' -f $phase
+              $diagnostics += 'UF_PREVENTIVE_RESERVE_ASSERT phase={0} result=assertion' -f $phase
+            }
+            foreach ($known in $diagnostics) {
+              if (@($lines | Where-Object { $_ -ceq $known }).Count -eq 1) { Write-Output $known }
+            }
+            $causes = @(
+              foreach ($cause in @('pointer','no_site','move_no_candidate','move_no_dispatch','move_not_arrived','actor','pantry_changed')) {
+                $known = 'UF_PREVENTIVE_DIAG phase=4 result={0}' -f $cause
+                foreach ($line in $lines) {
+                  if ($line -ceq $known) { $known }
+                }
+              }
+            )
+            if ($causes.Count -eq 1) { Write-Output $causes[0] }
+            if (@($lines | Where-Object { $_ -ceq 'UF_TWO_DAY farm_replant=false' }).Count -eq 1 -and
+                @($lines | Where-Object { $_ -ceq 'UF_TWO_DAY farm_replant=true' }).Count -eq 0) {
+              $farmDiagnostics = @(
+                foreach ($step in @('guard','continue','pantry','select_resident','first_plot','seed_order','seed_delivery','mature','harvest_order','harvest','second_plot_order','replant','save')) {
+                  foreach ($count in 0..6) {
+                    $literal = 'UF_FARM_REPLANT_DIAG stage={0} last_pass={1}' -f $step, $count
+                    foreach ($line in $lines) { if ($line -ceq $literal) { $literal } }
+                  }
+                }
+              )
+              if ($farmDiagnostics.Count -eq 1) { Write-Output $farmDiagnostics[0] }
+            }
+            $reserveNoSite = 'UF_TWO_DAY preventive_reserve=no_site_observed'
+            $terminalNoSite = 'UF_TWO_DAY terminal=no_site_observed'
+            if ($process.ExitCode -eq 4 -and
+                @($lines | Where-Object { $_ -ceq $reserveNoSite }).Count -eq 1 -and
+                @($lines | Where-Object { $_ -ceq $terminalNoSite }).Count -eq 1 -and
+                @($lines | Where-Object { $_ -ceq 'UF_TWO_DAY preventive_reserve=true' -or $_ -ceq 'UF_TWO_DAY terminal=true' }).Count -eq 0) {
+              Write-Output $reserveNoSite
+              Write-Output $terminalNoSite
             }
             if ($process.ExitCode -ne 0 -or -not $all) { throw 'Failed verification' }
           } catch {
