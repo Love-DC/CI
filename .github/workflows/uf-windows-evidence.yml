@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'gameplay') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '12d9f18cdc48a5053520ff061f7351846f0b7d96') {
+          if ($request.source_sha -cne '626df3d09908364263caf6a4fc235683fdf186a0') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -69,10 +69,10 @@ jobs:
             throw 'Expected Windows editor or release template missing.'
           }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
-      - name: Verify native Windows berry rescue and pantry cold reload
+      - name: Verify native Windows pantry recovery followed by same-save replant
         shell: pwsh
         env:
-          EXPECTED_SHA: 12d9f18cdc48a5053520ff061f7351846f0b7d96
+          EXPECTED_SHA: 626df3d09908364263caf6a4fc235683fdf186a0
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
@@ -87,17 +87,24 @@ jobs:
           }
           $env:APPDATA = (New-Item -ItemType Directory -Path (Join-Path $tmp ('uf-named-berry-rescue-' + [guid]::NewGuid().ToString('N')))).FullName
           $env:UF_CI_ISOLATED_PROFILE = $env:APPDATA
-          $caseArgs = @{ rescue=@('--replenish','--save-replenished'); cold=@('--cold-replenishment') }
-          $expected = @{ rescue='UF_NAMED_BERRY_RESCUE passed=12 total=12'; cold='UF_PANTRY_REPLENISHMENT_COLD passed=4 total=4' }
-          foreach ($case in 'rescue','cold') {
+          $caseArgs = @{ rescue=@('--replenish','--save-replenished'); replant=@('--uf-farm-replant-same-save') }
+          $expected = @{ rescue='UF_NAMED_BERRY_RESCUE passed=12 total=12'; replant='UF_FARM_REPLANT_SAME_SAVE passed=7 total=7' }
+          foreach ($case in 'rescue','replant') {
             $log = Join-Path $tmp "$case.log"
-            $args = @('--audio-driver','Dummy','--log-file',('"' + $log + '"'),'--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--script','res://scripts/dev/test_named_berry_rescue_window.gd','--') + $caseArgs[$case]
+            $script = if ($case -ceq 'rescue') { 'res://scripts/dev/test_named_berry_rescue_window.gd' } else { 'res://scripts/dev/test_same_save_berry_replant.gd' }
+            $args = @('--audio-driver','Dummy','--log-file',('"' + $log + '"'),'--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--script',$script,'--') + $caseArgs[$case]
             $p = Start-Process -FilePath $env:UF_GODOT -WorkingDirectory $project -PassThru -ArgumentList $args
             if (!$p.WaitForExit(240000)) { $p.Kill($true); throw "Berry case $case timed out." }
             $p.Refresh()
             Write-Output "UF_BERRY_NATIVE case=$case exit=$($p.ExitCode)"
             $lines = @(Get-Content -LiteralPath $log)
-            $marker = @($lines | Where-Object { $_ -cmatch '^UF_(NAMED_BERRY_RESCUE|PANTRY_REPLENISHMENT_COLD) passed=[0-9]+ total=[0-9]+$' })
+            $marker = @($lines | Where-Object { $_ -cmatch '^UF_(NAMED_BERRY_RESCUE|FARM_REPLANT_SAME_SAVE) passed=[0-9]+ total=[0-9]+$' })
             $marker | Write-Output
+            foreach ($line in $lines) {
+              if ($line -cmatch '^UF_FARM_REPLANT_DIAG stage=[a-z_]+ last_pass=[a-z0-9_]+
+            if ($p.ExitCode -ne 0 -or $marker.Count -ne 1 -or $marker[0] -cne $expected[$case] -or @($lines | Where-Object { $_ -cmatch '^(SCRIPT ERROR|ERROR|Parse Error):' }).Count) { throw "Berry case $case failed strict acceptance." }
+          }
+) { Write-Output $line }
+            }
             if ($p.ExitCode -ne 0 -or $marker.Count -ne 1 -or $marker[0] -cne $expected[$case] -or @($lines | Where-Object { $_ -cmatch '^(SCRIPT ERROR|ERROR|Parse Error):' }).Count) { throw "Berry case $case failed strict acceptance." }
           }
