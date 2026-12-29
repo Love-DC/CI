@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'gameplay') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne 'c4c96bcdfd80e917502ba355fb3904da18eafcb9') {
+          if ($request.source_sha -cne '8b63a99944f09010711788a6c91d43283a5efbb3') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -69,35 +69,31 @@ jobs:
             throw 'Expected Windows editor or release template missing.'
           }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
-      - name: Verify exact headless HUD viewport correction
+      - name: Verify Chinese no-food feedback in a native Windows window
         shell: pwsh
         env:
-          EXPECTED_SHA: c4c96bcdfd80e917502ba355fb3904da18eafcb9
+          EXPECTED_SHA: 8b63a99944f09010711788a6c91d43283a5efbb3
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
           if ((git -C $source rev-parse HEAD) -cne $env:EXPECTED_SHA) { throw 'Exact checkout differs.' }
           $project = Join-Path $source 'godot'
-          $tmp = Join-Path $env:RUNNER_TEMP 'uf-hud-evidence'
+          $tmp = Join-Path $env:RUNNER_TEMP ('uf-food-card-' + [guid]::NewGuid().ToString('N'))
           $env:APPDATA = (New-Item -ItemType Directory -Path (Join-Path $tmp 'import') -Force).FullName
           foreach ($i in 1..2) {
             $import = Join-Path $tmp "import-$i.log"
             & $env:UF_GODOT --headless --audio-driver Dummy --path $project --editor --import *> $import
-            if ($LASTEXITCODE -ne 0 -or ($i -eq 2 -and (Select-String -LiteralPath $import -Pattern '^(SCRIPT ERROR|ERROR):'))) { throw 'HUD source import failed.' }
+            if ($LASTEXITCODE -ne 0 -or ($i -eq 2 -and (Select-String -LiteralPath $import -Pattern '^(SCRIPT ERROR|ERROR|Parse Error):'))) { throw 'Food card source import failed.' }
           }
-          function Run-Godot([string]$Label, [string[]]$ArgsList) {
-            $log = Join-Path $tmp "$Label.log"
-            $args = @('--audio-driver','Dummy','--log-file',('"' + $log + '"')) + $ArgsList
-            $p = Start-Process -FilePath $env:UF_GODOT -WorkingDirectory $project -PassThru -ArgumentList $args
-            if (!$p.WaitForExit(180000)) { $p.Kill($true); throw 'HUD test timed out.' }
-            $p.Refresh()
-            return [pscustomobject]@{ code=$p.ExitCode; lines=@(Get-Content -LiteralPath $log) }
-          }
-          $env:APPDATA = (New-Item -ItemType Directory -Path (Join-Path $tmp 'legacy')).FullName
-          $legacy = Run-Godot 'legacy' @('--headless','--language','en','--quit-after','8000','res://scenes/dev/acceptance_test.tscn','--','--uf-accept-mode=hud','--uf-save-slot=acceptance_hud',"--uf-head=$env:EXPECTED_SHA")
-          Write-Output "UF_OLD_HUD exit=$($legacy.code)"
-          foreach ($line in $legacy.lines) {
-            if ($line -cmatch '^\[FAIL\] (hud_[a-z0-9_]+)( |$)') { Write-Output "UF_OLD_HUD failed_id=$($Matches[1])" }
-            elseif ($line -cmatch '^\[MVP03_HUD_RESULT\] ok=(true|false) passed=[0-9]+/[0-9]+ mode=hud$') { Write-Output $line }
-          }
-          if ($legacy.code -ne 0 -or @($legacy.lines | Where-Object { $_ -ceq '[MVP03_HUD_RESULT] ok=true passed=27/27 mode=hud' }).Count -ne 1 -or @($legacy.lines | Where-Object { $_ -cmatch '^(SCRIPT ERROR|ERROR|Parse Error):' }).Count) { throw 'Headless HUD regression did not pass.' }
+          $env:APPDATA = (New-Item -ItemType Directory -Path (Join-Path $tmp ('uf-food-scout-card-' + [guid]::NewGuid().ToString('N')))).FullName
+          $env:UF_CI_ISOLATED_PROFILE = $env:APPDATA
+          $log = Join-Path $tmp 'native-food.log'
+          $args = @('--audio-driver','Dummy','--log-file',('"' + $log + '"'),'--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--script','res://scripts/dev/test_food_threshold_card.gd','--','--uf-food-scout-card')
+          $p = Start-Process -FilePath $env:UF_GODOT -WorkingDirectory $project -PassThru -ArgumentList $args
+          if (!$p.WaitForExit(180000)) { $p.Kill($true); throw 'Native food card timed out.' }
+          $p.Refresh()
+          Write-Output "UF_FOOD_SCOUT_CARD exit=$($p.ExitCode)"
+          $lines = @(Get-Content -LiteralPath $log)
+          $marker = @($lines | Where-Object { $_ -cmatch '^UF_FOOD_SCOUT_CARD passed=[0-9]+ total=[0-9]+$' })
+          $marker | Write-Output
+          if ($p.ExitCode -ne 0 -or $marker.Count -ne 1 -or $marker[0] -cne 'UF_FOOD_SCOUT_CARD passed=4 total=4' -or @($lines | Where-Object { $_ -cmatch '^(SCRIPT ERROR|ERROR|Parse Error):' }).Count) { throw 'Native no-food card did not pass strict acceptance.' }
