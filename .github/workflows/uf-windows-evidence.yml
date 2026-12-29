@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'gameplay') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne 'e49ca9087efd74ac32cad4685e98f7a01091125f') {
+          if ($request.source_sha -cne '12d9f18cdc48a5053520ff061f7351846f0b7d96') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -69,34 +69,35 @@ jobs:
             throw 'Expected Windows editor or release template missing.'
           }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
-      - name: Reproduce missing rest fallback in native Windows
+      - name: Verify native Windows berry rescue and pantry cold reload
         shell: pwsh
         env:
-          EXPECTED_SHA: e49ca9087efd74ac32cad4685e98f7a01091125f
+          EXPECTED_SHA: 12d9f18cdc48a5053520ff061f7351846f0b7d96
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
           if ((git -C $source rev-parse HEAD) -cne $env:EXPECTED_SHA) { throw 'Exact checkout differs.' }
           $project = Join-Path $source 'godot'
-          $tmp = Join-Path $env:RUNNER_TEMP ('uf-bed-repro-' + [guid]::NewGuid().ToString('N'))
+          $tmp = Join-Path $env:RUNNER_TEMP ('uf-berry-evidence-' + [guid]::NewGuid().ToString('N'))
           $env:APPDATA = (New-Item -ItemType Directory -Path (Join-Path $tmp 'import') -Force).FullName
           foreach ($i in 1..2) {
             $import = Join-Path $tmp "import-$i.log"
             & $env:UF_GODOT --headless --audio-driver Dummy --path $project --editor --import *> $import
-            if ($LASTEXITCODE -ne 0 -or ($i -eq 2 -and (Select-String -LiteralPath $import -Pattern '^(SCRIPT ERROR|ERROR|Parse Error):'))) { throw 'Food card source import failed.' }
+            if ($LASTEXITCODE -ne 0 -or ($i -eq 2 -and (Select-String -LiteralPath $import -Pattern '^(SCRIPT ERROR|ERROR|Parse Error):'))) { throw 'Berry rescue source import failed.' }
           }
-          $env:APPDATA = (New-Item -ItemType Directory -Path (Join-Path $tmp ('uf-resume-rest-lost-bed-' + [guid]::NewGuid().ToString('N')))).FullName
+          $env:APPDATA = (New-Item -ItemType Directory -Path (Join-Path $tmp ('uf-named-berry-rescue-' + [guid]::NewGuid().ToString('N')))).FullName
           $env:UF_CI_ISOLATED_PROFILE = $env:APPDATA
-          $log = Join-Path $tmp 'native-food.log'
-          $args = @('--audio-driver','Dummy','--log-file',('"' + $log + '"'),'--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--script','res://scripts/dev/test_resume_rest_lost_bed.gd')
-          $p = Start-Process -FilePath $env:UF_GODOT -WorkingDirectory $project -PassThru -ArgumentList $args
-          if (!$p.WaitForExit(180000)) { $p.Kill($true); throw 'Native food card timed out.' }
-          $p.Refresh()
-          Write-Output "UF_RESUME_REST_LOST_BED exit=$($p.ExitCode)"
-          $lines = @(Get-Content -LiteralPath $log)
-          $marker = @($lines | Where-Object { $_ -cmatch '^UF_RESUME_REST_LOST_BED passed=[0-9]+ total=[0-9]+$' })
-          $marker | Write-Output
-          $intended = @($lines | Where-Object { $_ -ceq 'GROUP_INPUT FAIL no remaining bed: continue ground rest; keep work, energy and buildings unchanged' })
-          $allFailed = @($lines | Where-Object { $_ -cmatch '^GROUP_INPUT FAIL ' })
-          if ($intended.Count -ne 1 -or $allFailed.Count -ne 1) { throw 'Unexpected failure location in missing-bed reproduction.' }
-          if ($p.ExitCode -ne 1 -or $marker.Count -ne 1 -or $marker[0] -cne 'UF_RESUME_REST_LOST_BED passed=2 total=3' -or @($lines | Where-Object { $_ -cmatch '^(SCRIPT ERROR|ERROR|Parse Error):' }).Count) { throw 'Missing-rest reproduction did not meet strict expected-failure result.' }
+          $caseArgs = @{ rescue=@('--replenish','--save-replenished'); cold=@('--cold-replenishment') }
+          $expected = @{ rescue='UF_NAMED_BERRY_RESCUE passed=12 total=12'; cold='UF_PANTRY_REPLENISHMENT_COLD passed=4 total=4' }
+          foreach ($case in 'rescue','cold') {
+            $log = Join-Path $tmp "$case.log"
+            $args = @('--audio-driver','Dummy','--log-file',('"' + $log + '"'),'--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--script','res://scripts/dev/test_named_berry_rescue_window.gd','--') + $caseArgs[$case]
+            $p = Start-Process -FilePath $env:UF_GODOT -WorkingDirectory $project -PassThru -ArgumentList $args
+            if (!$p.WaitForExit(240000)) { $p.Kill($true); throw "Berry case $case timed out." }
+            $p.Refresh()
+            Write-Output "UF_BERRY_NATIVE case=$case exit=$($p.ExitCode)"
+            $lines = @(Get-Content -LiteralPath $log)
+            $marker = @($lines | Where-Object { $_ -cmatch '^UF_(NAMED_BERRY_RESCUE|PANTRY_REPLENISHMENT_COLD) passed=[0-9]+ total=[0-9]+$' })
+            $marker | Write-Output
+            if ($p.ExitCode -ne 0 -or $marker.Count -ne 1 -or $marker[0] -cne $expected[$case] -or @($lines | Where-Object { $_ -cmatch '^(SCRIPT ERROR|ERROR|Parse Error):' }).Count) { throw "Berry case $case failed strict acceptance." }
+          }
