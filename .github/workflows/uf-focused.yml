@@ -1,68 +1,70 @@
-name: UF #260 exact refuel and cold resume
+name: UF exact Windows Rules runner
 on:
   push:
-    branches: [ci/uf-260-restock-f5-exact]
+    branches: [ci/uf-973-rules-current-exact]
     paths: ['.github/workflows/uf-focused.yml']
 permissions:
   contents: read
 concurrency:
-  group: uf-260-restock-f5-exact
+  group: uf-973-rules-current-exact
   cancel-in-progress: false
 jobs:
-  refuel-resume:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
+  rules-windows:
+    runs-on: windows-2025
+    timeout-minutes: 15
     env:
-      SOURCE_SHA: ff46641dcc3a902ffbd9f4738a063f8d7f0d87d8
-      LIBGL_ALWAYS_SOFTWARE: '1'
+      EXPECTED_SHA: 1b1b6dc85d1b4852963b23267139a17f1a4ced4a
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Prepare exact source and Godot
+      - name: Test exact current Rules entry point
+        shell: pwsh
         run: |
-          git clone --quiet --depth 1 --branch dot/uf-260-restock-f5-current https://github.com/Love-DC/Unbroken-Frontier.git source
-          test "$(git -C source rev-parse HEAD)" = "$SOURCE_SHA"
-          echo "Verified source SHA: $SOURCE_SHA"
-          curl -fsSL --retry 3 https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -o "$RUNNER_TEMP/engine.zip"
-          unzip -q "$RUNNER_TEMP/engine.zip" -d "$RUNNER_TEMP"
-      - name: Refuel, real F5 cold resume, and rejected archives
-        run: |
-          engine="$RUNNER_TEMP/Godot_v4.7.2-stable_linux.x86_64"
-          profile() {
-            export HOME="$1"
-            export XDG_DATA_HOME="$HOME" XDG_CONFIG_HOME="$HOME/config" XDG_CACHE_HOME="$HOME/cache"
+          $ErrorActionPreference = 'Stop'
+          git clone --quiet --depth 1 --branch dot/uf-rules-delivery-current https://github.com/Love-DC/Unbroken-Frontier.git source
+          if ($LASTEXITCODE -ne 0) { throw 'Exact source checkout failed.' }
+          $source = (Resolve-Path source).Path
+          if ((git -C $source rev-parse HEAD) -cne $env:EXPECTED_SHA) { throw 'Exact source head differs.' }
+          Write-Host "Verified source SHA: $env:EXPECTED_SHA"
+          $zip = Join-Path $env:RUNNER_TEMP 'editor.zip'
+          Invoke-WebRequest -Uri 'https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip' -OutFile $zip
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant() -cne '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953') { throw 'Unverified engine.' }
+          $edit = Join-Path $env:RUNNER_TEMP 'editor'
+          Expand-Archive -LiteralPath $zip -DestinationPath $edit
+          $engine = Join-Path $edit 'Godot_v4.7.2-stable_win64_console.exe'
+          $env:TEMP = $env:RUNNER_TEMP
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'uf-rules-profile'
+          New-Item -ItemType Directory -Path $env:APPDATA | Out-Null
+          $entry = Join-Path $source 'tools/uf.ps1'
+          $sentinel = Join-Path $source 'godot/uf_rules_dirty_probe.gd.uid'
+          if (Test-Path -LiteralPath $sentinel) { throw 'Unexpected fixture collision.' }
+          try {
+            'uid://ufrulesprobe' | Set-Content -LiteralPath $sentinel
+            $log = Join-Path $env:RUNNER_TEMP 'rules-negative.log'
+            & pwsh -NoProfile -File $entry -Task Rules -Godot $engine *> $log
+            if ($LASTEXITCODE -ne 1 -or !(Select-String -LiteralPath $log -SimpleMatch 'Rules requires a clean checkout before import.')) { throw 'Dirty checkout not rejected by its gate.' }
+            Write-Host 'Dirty checkout rejected before import.'
+          } finally { Remove-Item -LiteralPath $sentinel }
+          $log = Join-Path $env:RUNNER_TEMP 'rules.log'
+          & pwsh -NoProfile -File $entry -Task Rules -Godot $engine *> $log
+          $code = $LASTEXITCODE
+          Get-Content -LiteralPath $log | Where-Object { $_ -match '^(Rules import sidecars=\d+|(?:import|builtin_items|module_catalog|official_mod_save)\s+ok=|.*Rules checkout contains|.*Rules changed)' } | ForEach-Object { if ($_ -match 'Rules (checkout contains|changed)') { Write-Host 'Rules source-isolation guard rejected a change.' } else { Write-Host $_ } }
+          if ($code -ne 0) {
+            if (Select-String -LiteralPath $log -SimpleMatch 'Rules checkout contains an unrecognized import output.') {
+              $paths = @(git -C $source -c core.quotePath=false status --porcelain=v1 --untracked-files=all)
+              $extensions = @($paths | Where-Object { $_.StartsWith('?? ') } | ForEach-Object {
+                if ($_ -match '\.([a-zA-Z0-9]+)\.(uid|import)$') { $Matches[1].ToLowerInvariant() + '.' + $Matches[2].ToLowerInvariant() } else { 'other' }
+              } | Group-Object | ForEach-Object { "$($_.Name)=$($_.Count)" })
+              Write-Host ('Generated sidecar kinds: ' + ($extensions -join ', '))
+            }
+            throw 'Exact Rules command did not pass.'
           }
-          check() {
-            local mode="$1" count="$2" passed="$3" failed="$4" ok="$5" expected="$6" caseid="$7"
-            local log="$RUNNER_TEMP/$caseid.log" status=0
-            timeout 180 "$engine" --headless --audio-driver Dummy --path source/godot --fixed-fps 30 res://scenes/dev/production_test.tscn -- --uf-production-mode="$mode" --uf-suite-id="$caseid" >"$log" 2>&1 || status=$?
-            grep -E '^\[(FAIL|PASS|UF_SUITE_RESULT)\]|^(SCRIPT ERROR:|ERROR:)' "$log" | cut -c1-200 || true
-            test "$status" = "$expected"
-            test "$(grep -Fxc "[UF_SUITE_RESULT] suite=$caseid total=$count passed=$passed failed=$failed ok=$ok" "$log")" = 1
-            test "$(grep -Fc '[UF_SUITE_RESULT]' "$log")" = 1
-            ! grep -Eq '^(SCRIPT ERROR:|ERROR:)|Parse Error' "$log"
+          $summary = Get-ChildItem -LiteralPath (Join-Path $env:TEMP 'UF-checks') -Recurse -Filter summary.json | Where-Object {
+            (Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json).ok
           }
-          profile "$(mktemp -d /tmp/uf-restock-import-XXXXXXXX)"
-          "$engine" --headless --audio-driver Dummy --editor --path source/godot --import > "$RUNNER_TEMP/import.log" 2>&1
-          if grep -Eq 'SCRIPT ERROR:|Parse Error' "$RUNNER_TEMP/import.log"; then grep -E 'SCRIPT ERROR:|Parse Error' "$RUNNER_TEMP/import.log"; exit 1; fi
-          profile "$(mktemp -d /tmp/uf-restock-XXXXXXXX)"
-          check industrial_restock 9 9 0 true 0 restock_normal
-          original="$(mktemp -d /tmp/uf-restock-cut-XXXXXXXX)"
-          profile "$original"
-          check industrial_restock_prepare 8 8 0 true 0 restock_prepare
-          check industrial_restock_verify 8 8 0 true 0 restock_verify
-          wrong="$(mktemp -d /tmp/uf-restock-wrong-XXXXXXXX)"
-          cp -a "$original/." "$wrong/"
-          profile "$wrong"
-          check industrial_restock_verify 1 0 1 false 1 restock_wrong_profile
-          grep -Fq '[FAIL] restock_cut_requires_isolated_prior_witness' "$RUNNER_TEMP/restock_wrong_profile.log"
-          changed="$(mktemp -d /tmp/uf-restock-cut-XXXXXXXX)"
-          cp -a "$original/." "$changed/"
-          profile "$changed"
-          archive="$HOME/godot/app_userdata/Unbroken Frontier/saves/uf_industrial_restock/world.json"
-          printf '\n' >> "$archive"
-          seal="$(sha256sum "$archive")"
-          check industrial_restock_verify 1 0 1 false 1 restock_changed_archive
-          grep -Fq '[FAIL] restock_cut_guard_matches_cold_process_and_archive' "$RUNNER_TEMP/restock_changed_archive.log"
-          test "$(sha256sum "$archive")" = "$seal"
+          if (@($summary).Count -ne 1) { throw 'Expected one passing summary.' }
+          $report = Get-Content -LiteralPath $summary.FullName -Raw | ConvertFrom-Json
+          if ($report.head -cne $env:EXPECTED_SHA -or ($report.suites.name -join ',') -cne 'import,builtin_items,module_catalog,official_mod_save' -or @($report.suites | Where-Object { !$_.ok -or ($_.name -ne 'import' -and $_.total -le 0) }).Count) {
+            throw 'Wrong or empty test evidence.'
+          }
