@@ -1,99 +1,76 @@
-name: UF Windows verification (evidence only)
+name: UF Android native preflight (host only)
 on:
   push:
     branches: [ci/uf-windows-playcheck-79cca193]
-    paths:
-      - 'requests/uf-windows-evidence.json'
-      - '.github/workflows/uf-windows-evidence.yml'
+    paths: ['.github/workflows/uf-windows-evidence.yml', 'requests/uf-windows-evidence.json']
 permissions:
   contents: read
 jobs:
-  windows-evidence:
+  android-native-preflight:
     if: github.repository == 'Love-DC/CI'
-    runs-on: windows-2025
-    timeout-minutes: 45
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
-          persist-credentials: false
-      - name: Validate the fixed request
-        id: request
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
-          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'gameplay') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
-            throw 'Expected only an exact source SHA.'
-          }
-          if ($request.source_sha -cne '259cc9304017ab76657735e47219ee1a7fc7c86b') {
-            throw 'Source SHA not approved by this workflow revision.'
-          }
-          "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
-          "profile=$($request.profile)" >> $env:GITHUB_OUTPUT
-      - name: Checkout approved private source read-only
-        uses: actions/checkout@v4
-        with:
           repository: Love-DC/Unbroken-Frontier
-          ref: ${{ steps.request.outputs.sha }}
+          ref: 69b4b3ee9de23f52df7d88d717b11fe0c04afbf7
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
           persist-credentials: false
-      - name: Provision verified Godot 4.7.2
-        id: provision
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $version = '4.7.2-stable'
-          $release = 'https://github.com/godotengine/godot/releases/download/' + $version
-          $assets = @{
-            'Godot_v4.7.2-stable_win64.exe.zip' = '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953'
-            'Godot_v4.7.2-stable_export_templates.tpz' = 'f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011'
-          }
-          foreach ($asset in $assets.GetEnumerator()) {
-            $file = Join-Path $env:RUNNER_TEMP $asset.Key
-            Invoke-WebRequest -Uri "$release/$($asset.Key)" -OutFile $file
-            if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $asset.Value) {
-              throw 'Official release asset failed SHA-256 verification.'
-            }
-          }
-          $editor = Join-Path $env:RUNNER_TEMP 'uf-editor'
-          $templates = Join-Path $env:RUNNER_TEMP 'uf-templates'
-          Expand-Archive -LiteralPath (Join-Path $env:RUNNER_TEMP 'Godot_v4.7.2-stable_win64.exe.zip') -DestinationPath $editor
-          [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $env:RUNNER_TEMP 'Godot_v4.7.2-stable_export_templates.tpz'), $templates)
-          $target = Join-Path $env:APPDATA 'Godot/export_templates/4.7.2.stable'
-          New-Item -ItemType Directory -Path $target -Force | Out-Null
-          Copy-Item -Path (Join-Path $templates 'templates/*') -Destination $target -Recurse -Force
-          $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64_console.exe'
-          if (!(Test-Path -LiteralPath $engine -PathType Leaf) -or !(Test-Path -LiteralPath (Join-Path $target 'windows_release_x86_64.exe') -PathType Leaf)) {
-            throw 'Expected Windows editor or release template missing.'
-          }
-          "UF_GODOT=$engine" >> $env:GITHUB_ENV
-      - name: Verify native Windows resident box cancel and right-click movement
-        shell: pwsh
+      - name: Verify host preflight of exact source and real ELF fixtures
         env:
-          EXPECTED_SHA: 259cc9304017ab76657735e47219ee1a7fc7c86b
+          UF_HEAD: 69b4b3ee9de23f52df7d88d717b11fe0c04afbf7
+        shell: bash
         run: |
-          $ErrorActionPreference = 'Stop'
-          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
-          if ((git -C $source rev-parse HEAD) -cne $env:EXPECTED_SHA) { throw 'Exact checkout differs.' }
-          $project = Join-Path $source 'godot'
-          $tmp = Join-Path $env:RUNNER_TEMP ('uf-box-evidence-' + [guid]::NewGuid().ToString('N'))
-          $env:APPDATA = (New-Item -ItemType Directory -Path (Join-Path $tmp 'import') -Force).FullName
-          foreach ($i in 1..2) {
-            $import = Join-Path $tmp "import-$i.log"
-            & $env:UF_GODOT --headless --audio-driver Dummy --path $project --editor --import *> $import
-            if ($LASTEXITCODE -ne 0 -or ($i -eq 2 -and (Select-String -LiteralPath $import -Pattern '^(SCRIPT ERROR|ERROR|Parse Error):'))) { throw 'Box selection source import failed.' }
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = "$UF_HEAD"
+          command -v clang >/dev/null
+          command -v ld.lld >/dev/null
+          command -v readelf >/dev/null
+          dir="$(mktemp -d)"
+          chk="$PWD/source/tools/check-android-native.py"
+          reject() {
+            local wanted="$1"; shift
+            local status=0
+            python3 "$chk" --project "$1" >"$dir/out" 2>"$dir/err" || status=$?
+            test "$status" = 1
+            grep -Fq "$wanted" "$dir/err"
           }
-          $env:APPDATA = (New-Item -ItemType Directory -Path (Join-Path $tmp ('uf-box-right-cancel-' + [guid]::NewGuid().ToString('N')))).FullName
-          $env:UF_CI_ISOLATED_PROFILE = $env:APPDATA
-          $log = Join-Path $tmp 'native-food.log'
-          $args = @('--audio-driver','Dummy','--log-file',('"' + $log + '"'),'--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--script','res://scripts/dev/test_resident_box_right_cancel.gd','--','--uf-box-right-cancel')
-          $p = Start-Process -FilePath $env:UF_GODOT -WorkingDirectory $project -PassThru -ArgumentList $args
-          if (!$p.WaitForExit(180000)) { $p.Kill($true); throw 'Native food card timed out.' }
-          $p.Refresh()
-          Write-Output "UF_BOX_RIGHT_CANCEL exit=$($p.ExitCode)"
-          $lines = @(Get-Content -LiteralPath $log)
-          $marker = @($lines | Where-Object { $_ -cmatch '^UF_BOX_RIGHT_CANCEL passed=[0-9]+ total=[0-9]+$' })
-          $marker | Write-Output
-          if ($p.ExitCode -ne 0 -or $marker.Count -ne 1 -or $marker[0] -cne 'UF_BOX_RIGHT_CANCEL passed=7 total=7' -or @($lines | Where-Object { $_ -cmatch '^(SCRIPT ERROR|ERROR|Parse Error):' }).Count) { throw 'Native RTS box and right-click did not pass strict acceptance.' }
+          reject 'android.debug.arm64: mapping missing from [libraries]' "$PWD/source/godot"
+          grep -Fq 'android.release.arm64: mapping missing from [libraries]' "$dir/err"
+          echo 'UF_ARM64_CASE current_missing_mappings PASS'
+          root="$dir/project"
+          mkdir -p "$root/addons/vortarisecs"
+          manifest="$root/addons/vortarisecs/vortarisecs.gdextension"
+          configure() {
+            printf '[configuration]\nentry_symbol="vortarisecs_library_init"\n[libraries]\nandroid.debug.arm64="res://%s"\nandroid.release.arm64="res://%s"\n' "$1" "$1" > "$manifest"
+          }
+          printf 'void vortarisecs_library_init(void) {}\n' >"$dir/good.c"
+          printf 'void different_init(void) {}\n' >"$dir/wrong.c"
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -shared -fPIC -nostdlib "$dir/good.c" -o "$root/libvalid.so"
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -shared -fPIC -nostdlib "$dir/wrong.c" -o "$root/libwrong.so"
+          clang -fuse-ld=lld -shared -fPIC -nostdlib "$dir/good.c" -o "$root/libhost.so"
+          configure libvalid.so
+          python3 "$chk" --project "$root" >"$dir/out" 2>"$dir/err"
+          test "$(grep -c 'AArch64 shared ELF and vortarisecs_library_init verified' "$dir/out")" = 2
+          echo 'UF_ARM64_CASE valid_debug_and_release PASS'
+          configure libhost.so
+          reject 'expected an AArch64 shared ELF' "$root"
+          echo 'UF_ARM64_CASE wrong_arch PASS'
+          configure libwrong.so
+          reject 'missing exported dynamic function vortarisecs_library_init' "$root"
+          echo 'UF_ARM64_CASE wrong_symbol PASS'
+          printf 'not elf\n' >"$root/libfake.so"
+          configure libfake.so
+          reject 'expected a little-endian ELF64 library' "$root"
+          echo 'UF_ARM64_CASE fake_elf PASS'
+          configure libmissing.so
+          reject 'No such file or directory' "$root"
+          echo 'UF_ARM64_CASE missing_lib PASS'
+          cp "$root/libvalid.so" "$dir/liboutside.so"
+          configure ../liboutside.so
+          reject 'expected an in-project lib*.so' "$root"
+          echo 'UF_ARM64_CASE outside_root PASS'
+          echo 'UF_ARM64_PREFLIGHT passed=7 total=7'
