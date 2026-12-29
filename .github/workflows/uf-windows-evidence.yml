@@ -19,24 +19,37 @@ jobs:
           path: source
           fetch-depth: 1
           persist-credentials: false
+      - name: Provision Ubuntu fixture toolchain
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld binutils
       - name: Verify host preflight of exact source and real ELF fixtures
         env:
           UF_HEAD: 69b4b3ee9de23f52df7d88d717b11fe0c04afbf7
         shell: bash
         run: |
           set -euo pipefail
+          trap 'echo "UF_ARM64_FIXTURE failed_at_line=$LINENO"' ERR
           test "$(git -C source rev-parse HEAD)" = "$UF_HEAD"
-          command -v clang >/dev/null
-          command -v ld.lld >/dev/null
-          command -v readelf >/dev/null
+          echo 'UF_ARM64_FIXTURE checkout=exact'
+          for tool in clang ld.lld readelf; do
+            if ! command -v "$tool" >/dev/null; then
+              echo "UF_ARM64_FIXTURE tool_missing=$tool"
+              exit 1
+            fi
+          done
+          echo 'UF_ARM64_FIXTURE tools=available'
           dir="$(mktemp -d)"
           chk="$PWD/source/tools/check-android-native.py"
           reject() {
             local wanted="$1"; shift
             local status=0
             python3 "$chk" --project "$1" >"$dir/out" 2>"$dir/err" || status=$?
-            test "$status" = 1
-            grep -Fq "$wanted" "$dir/err"
+            if [ "$status" != 1 ] || ! grep -Fq "$wanted" "$dir/err"; then
+              echo "UF_ARM64_FIXTURE refusal_unexpected exit=$status"
+              return 1
+            fi
           }
           reject 'android.debug.arm64: mapping missing from [libraries]' "$PWD/source/godot"
           grep -Fq 'android.release.arm64: mapping missing from [libraries]' "$dir/err"
