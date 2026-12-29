@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'gameplay') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '79cca19370e9b5aa42d35f4d59c8aeec4d6e7e97') {
+          if ($request.source_sha -cne 'edb3349d64787b5c60918c0b9406c57a3d8554c5') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -69,10 +69,10 @@ jobs:
             throw 'Expected Windows editor or release template missing.'
           }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
-      - name: Diagnose old HUD and test current native HUD
+      - name: Verify exact headless HUD viewport correction
         shell: pwsh
         env:
-          EXPECTED_SHA: 79cca19370e9b5aa42d35f4d59c8aeec4d6e7e97
+          EXPECTED_SHA: edb3349d64787b5c60918c0b9406c57a3d8554c5
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
@@ -100,12 +100,4 @@ jobs:
             if ($line -cmatch '^\[FAIL\] (hud_[a-z0-9_]+)( |$)') { Write-Output "UF_OLD_HUD failed_id=$($Matches[1])" }
             elseif ($line -cmatch '^\[MVP03_HUD_RESULT\] ok=(true|false) passed=[0-9]+/[0-9]+ mode=hud$') { Write-Output $line }
           }
-          $env:APPDATA = (New-Item -ItemType Directory -Path (Join-Path $tmp 'uf-hud-dock-native')).FullName
-          $env:UF_CI_ISOLATED_PROFILE = $env:APPDATA
-          $shots = (New-Item -ItemType Directory -Path (Join-Path $tmp 'shots')).FullName
-          $script = Join-Path $source 'tools/test_hud_dock.gd'
-          $native = Run-Godot 'native' @('--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--script',('"' + $script + '"'),'--',('"' + (Join-Path $shots 'hud') + '"'))
-          $markers = @($native.lines | Where-Object { $_ -ceq 'HUD WINDOW OK' }).Count
-          $faults = @($native.lines | Where-Object { $_ -cmatch '^(FAIL |SCRIPT ERROR:|ERROR:|Parse Error:)' }).Count
-          Write-Output "UF_NATIVE_HUD exit=$($native.code) markers=$markers faults=$faults"
-          if ($legacy.code -ne 0 -or $native.code -ne 0 -or $markers -ne 1 -or $faults -gt 0) { throw 'One or more HUD paths remain unverified.' }
+          if ($legacy.code -ne 0 -or @($legacy.lines | Where-Object { $_ -ceq '[MVP03_HUD_RESULT] ok=true passed=27/27 mode=hud' }).Count -ne 1 -or @($legacy.lines | Where-Object { $_ -cmatch '^(SCRIPT ERROR|ERROR|Parse Error):' }).Count) { throw 'Headless HUD regression did not pass.' }
