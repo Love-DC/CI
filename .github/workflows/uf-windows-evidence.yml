@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'gameplay') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne 'edb3349d64787b5c60918c0b9406c57a3d8554c5') {
+          if ($request.source_sha -cne 'c4c96bcdfd80e917502ba355fb3904da18eafcb9') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -72,7 +72,7 @@ jobs:
       - name: Verify exact headless HUD viewport correction
         shell: pwsh
         env:
-          EXPECTED_SHA: edb3349d64787b5c60918c0b9406c57a3d8554c5
+          EXPECTED_SHA: c4c96bcdfd80e917502ba355fb3904da18eafcb9
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
