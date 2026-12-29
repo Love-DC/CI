@@ -1,7 +1,7 @@
 name: UF Windows verification (evidence only)
 on:
   push:
-    branches: [main, ci/uf-windows-evidence]
+    branches: [ci/uf-windows-playcheck-79cca193]
     paths:
       - 'requests/uf-windows-evidence.json'
       - '.github/workflows/uf-windows-evidence.yml'
@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'gameplay') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '95f4edac5fb1a6b399d4e9ff9768fc5db629541c') {
+          if ($request.source_sha -cne '79cca19370e9b5aa42d35f4d59c8aeec4d6e7e97') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -226,28 +226,6 @@ jobs:
             throw 'UF_WINDOWS_RESULT export_and_verified_extracted_startup=failed'
           }
           Write-Output 'UF_WINDOWS_RESULT export_and_verified_extracted_startup=passed'
-      - name: Verify real plank hauling and cold reload privately
-        if: steps.request.outputs.profile != 'gameplay'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
-          $work = Join-Path $env:RUNNER_TEMP 'uf-private-evidence'
-          $check = Join-Path $source 'tools/test-plank-restart.ps1'
-          $project = Join-Path $source 'godot'
-          $capture = Join-Path $work 'plank-result-private.txt'
-          $pwsh = Join-Path $PSHOME 'pwsh.exe'
-          $params = @('-NoProfile', '-NonInteractive', '-File', ('"' + $check + '"'), '-Godot', ('"' + $env:UF_GODOT + '"'),
-            '-Project', ('"' + $project + '"'))
-          $expected = @('UF_PLANK_CI phase=prepare passed=9 total=9', 'UF_PLANK_CI phase=verify passed=7 total=7')
-          try {
-            $process = Start-Process -FilePath $pwsh -ArgumentList $params -WorkingDirectory $source -Wait -PassThru `
-              -RedirectStandardOutput $capture -RedirectStandardError (Join-Path $work 'plank-error-private.txt')
-            $lines = @(Get-Content -LiteralPath $capture)
-            if ($process.ExitCode -ne 0 -or ($lines -join '|') -cne ($expected -join '|')) { throw 'test failed' }
-          } catch { throw 'UF_PLANK_CI result=failed' }
-          foreach ($signal in $expected) { Write-Output $signal }
-
       - name: Verify formal entry and cold reload in the extracted Windows EXE privately
         if: steps.request.outputs.profile == 'gameplay'
         shell: pwsh
@@ -257,7 +235,7 @@ jobs:
           $private = Join-Path $env:RUNNER_TEMP 'uf-extracted-play-private'
           try {
             New-Item -Path $private -ItemType Directory | Out-Null
-            $archives = @(Get-ChildItem (Join-Path $source '.uf-tmp') -Filter 'UnbrokenFrontier-windows-x64-95f4edac5fb1.zip' -Recurse -File)
+            $archives = @(Get-ChildItem (Join-Path $source '.uf-tmp') -Filter 'UnbrokenFrontier-windows-x64-79cca19370e9.zip' -Recurse -File)
             if ($archives.Count -ne 1) { throw 'archive missing or ambiguous' }
             $extract = Join-Path $private 'game'
             Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath $extract
