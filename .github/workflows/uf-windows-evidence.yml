@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'gameplay') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne 'cbc9f68a344bd489e324a5da03f12992dac3304a') {
+          if ($request.source_sha -cne 'a2650752ece35fe79738d8ed1858cd154d7eee4d') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -69,37 +69,29 @@ jobs:
             throw 'Expected Windows editor or release template missing.'
           }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
-      - name: Reproduce multi-unit manual order contention privately
+      - name: Check native deterministic chunk generation policy
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
-          try {
-            $profile = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'uf-gear-multi-order')
-            $env:APPDATA = $profile.FullName
-            $env:LOCALAPPDATA = (New-Item -ItemType Directory -Path (Join-Path $profile.FullName 'local')).FullName
-            $env:UF_CI_ISOLATED_PROFILE = $profile.FullName
-            function Invoke-Private([string]$stage,[string[]]$commandArgs) {
-              $log = Join-Path $profile.FullName "$stage.log"
-              $p = Start-Process -FilePath $env:UF_GODOT -ArgumentList (@('--log-file',('"' + $log + '"')) + $commandArgs) -WorkingDirectory $source -PassThru -RedirectStandardOutput (Join-Path $profile.FullName "$stage.stdout") -RedirectStandardError (Join-Path $profile.FullName "$stage.stderr")
-              if (!$p.WaitForExit(180000)) { $p.Kill($true); throw "timeout_$stage" }
-              if (!(Test-Path -LiteralPath $log -PathType Leaf)) { throw "missing_log_$stage" }
-              return @{ exit = $p.ExitCode; lines = @(Get-Content -LiteralPath $log) }
-            }
-            $import = Invoke-Private 'import' @('--headless','--path','godot','--editor','--import')
-            if ($import.exit -ne 0) { throw 'import_failed' }
-            $result = Invoke-Private 'probe' @('--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--audio-driver','Dummy','--path','godot','--script','res://scripts/dev/test_gear_logistics.gd','--','--uf-multi-order-probe')
-            $lines = @($result.lines)
-            $bad = @($lines | Where-Object { $_ -cmatch '^(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" }).Count
-            $markers = @($lines | Where-Object { $_ -cmatch '^UF_MULTI_ORDER setup=(ok stock=[0-9]+ manual_left=[0-9]+ committed=[0-9]+ extra_order=[01]|failed reason=(stock_or_order|bench_or_demand))$' })
-            Write-Output "UF_MULTI_ORDER_SUMMARY exit=$($result.exit) fatal=$bad markers=$($markers.Count)"
-            if ($markers.Count -eq 1) { Write-Output $markers[0] }
-            if ($bad -ne 0 -or $markers.Count -ne 1 -or $markers[0] -cnotmatch '^UF_MULTI_ORDER setup=ok ') { throw 'invalid_probe' }
-            if ($result.exit -eq 1 -and $markers[0] -cmatch ' extra_order=1$') { Write-Output 'UF_MULTI_ORDER_RESULT reproduced' }
-            elseif ($result.exit -eq 0 -and $markers[0] -cmatch ' extra_order=0$') { Write-Output 'UF_MULTI_ORDER_RESULT not_reproduced' }
-            else { throw 'invalid_exit' }
-          } catch {
-            $reason = $_.Exception.Message
-            if ($reason -cin @('timeout_import','timeout_probe','missing_log_import','missing_log_probe','import_failed','invalid_probe','invalid_exit')) { Write-Output "UF_MULTI_ORDER_HARNESS reason=$reason" }
-            throw 'UF_MULTI_ORDER_RESULT no_valid_observation'
+          $profile = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'uf-generation-private')
+          $env:APPDATA = $profile.FullName
+          $env:LOCALAPPDATA = $profile.FullName
+          function Run-Private([string]$stage,[string[]]$arguments) {
+            $stdout = Join-Path $profile.FullName "$stage.txt"
+            $p = Start-Process -FilePath $env:UF_GODOT -ArgumentList $arguments -WorkingDirectory $source -PassThru -RedirectStandardOutput $stdout -RedirectStandardError (Join-Path $profile.FullName "$stage.err")
+            if (!$p.WaitForExit(180000)) { $p.Kill($true); throw 'timeout' }
+            return @{ exit = $p.ExitCode; lines = @((Get-Content -LiteralPath $stdout) + (Get-Content -LiteralPath (Join-Path $profile.FullName "$stage.err"))) }
           }
+          $stage = 'import'
+          try {
+            $import = Run-Private $stage @('--headless','--path','godot','--editor','--import')
+            if ($import.exit -ne 0) { throw 'bad import status' }
+            $stage = 'generation'
+            $case = Run-Private $stage @('--headless','--path','godot','--script','res://scripts/world/test_corruption_generation_policy.gd')
+            $ok = @($case.lines | Where-Object { $_.Trim() -ceq '[CORRUPTION_GENERATION_RESULT] checks=11 failures=0' }).Count
+            $fatal = @($case.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" }).Count
+            Write-Output "UF_GENERATION_POLICY exit=$($case.exit) full_marker=$ok fatal=$fatal"
+            if ($case.exit -ne 0 -or $ok -ne 1 -or $fatal -ne 0) { throw 'bad marker' }
+            Write-Output 'UF_GENERATION_POLICY checks=11 failures=0'
+          } catch { throw "UF_GENERATION_POLICY failed_stage=$stage" }
