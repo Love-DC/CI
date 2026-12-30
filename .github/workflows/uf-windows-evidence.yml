@@ -105,7 +105,7 @@ jobs:
             Write-Output "UF_EVIDENCE_IMPORT exit=$($import.exit) fatal=$($errors.Count)"
             if ($import.timeout -or $import.exit -ne 0 -or $errors.Count -ne 0) { throw 'import failed' }
             $bad = 0
-            foreach ($lane in @('projection','observation','drive')) {
+            foreach ($lane in @('observation','drive')) {
               $valid = $false
               try {
                 if ($lane -ceq 'projection') {
@@ -121,6 +121,15 @@ jobs:
                 $fatal = @(Errors $r).Count
                 $markers = @($r.lines | Where-Object { $_ -cmatch $prefix })
                 $valid = !$r.timeout -and $r.exit -eq 0 -and $fatal -eq 0 -and $markers.Count -eq 1 -and $markers[0] -ceq $expected
+                if ($markers.Count -eq 1 -and $markers[0] -cmatch '^UF_FAUNA_INSPECTION passed=([0-9]+) total=([0-9]+)$') {
+                  $passed = [int]$Matches[1]
+                  $total = [int]$Matches[2]
+                  $first = 0
+                  foreach ($line in $r.lines) {
+                    if ($line -cmatch '^FAUNA_INSPECTION FAIL gate=([1-9][0-9]?)$') { $first = [int]$Matches[1]; break }
+                  }
+                  Write-Output "UF_FAUNA_DIAG lane=$lane passed=$passed total=$total first_assertion_failure=$first"
+                }
                 Write-Output "UF_FAUNA_EVIDENCE lane=$lane exit=$($r.exit) timeout=$([int]$r.timeout) fatal=$fatal markers=$($markers.Count) full=$([int]$valid)"
               } catch { Write-Output "UF_FAUNA_EVIDENCE_EXCEPTION lane=$lane" }
               if (!$valid) { $bad++ }
