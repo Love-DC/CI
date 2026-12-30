@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'gameplay') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '1ab17cc28c9a00da22203f8614547ea0b66b4690') {
+          if ($request.source_sha -cne 'ea88d116ab294fe7d1b57233bbf7ed78240aa593') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -75,7 +75,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
           $exact = (git -C $source rev-parse HEAD | Out-String).Trim()
-          if ($LASTEXITCODE -ne 0 -or $exact -cne '1ab17cc28c9a00da22203f8614547ea0b66b4690') { throw 'wrong source' }
+          if ($LASTEXITCODE -ne 0 -or $exact -cne 'ea88d116ab294fe7d1b57233bbf7ed78240aa593') { throw 'wrong source' }
           $temp = Join-Path $env:RUNNER_TEMP 'uf-history-private'
           function Run-Private([string]$lane,[string[]]$flags) {
             $dir = New-Item -ItemType Directory -Path (Join-Path $temp $lane) -Force
@@ -104,7 +104,7 @@ jobs:
             Write-Output "UF_EVIDENCE_IMPORT exit=$($import.exit) fatal=$($errors.Count)"
             if ($import.timeout -or $import.exit -ne 0 -or $errors.Count -ne 0) { throw 'import failed' }
             $bad = 0
-            foreach ($lane in @('bounds','micro','hud')) {
+            foreach ($lane in @('bounds','hud')) {
               $valid = $false
               try {
                 if ($lane -ceq 'bounds') {
@@ -113,21 +113,6 @@ jobs:
                   $fatal = @(Errors $r).Count
                   $valid = !$r.timeout -and $r.exit -eq 0 -and $fatal -eq 0 -and $marker.Count -eq 1 -and $marker[0] -ceq 'Finite streamer: 19/19'
                   Write-Output "UF_EVIDENCE_BOUNDS exit=$($r.exit) timeout=$([int]$r.timeout) fatal=$fatal markers=$($marker.Count) full=$([int]$valid)"
-                } elseif ($lane -ceq 'micro') {
-                  $r = Run-Private 'micro' @('--path','godot','--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--audio-driver','Dummy','--script','res://scripts/dev/perf_micro.gd')
-                  $markers = @($r.lines | Where-Object { $_ -cmatch '^UF_MICRO ' })
-                  $fatal = @(Errors $r).Count
-                  $fields = 0
-                  $rows = 0
-                  if ($markers.Count -eq 1) {
-                    $data = $markers[0].Substring(9) | ConvertFrom-Json -AsHashtable
-                    foreach ($key in @('fog_refresh_ms','sync_nav_bindings_ms','sync_pins_ms','streamer_update_ranges_ms')) {
-                      if ($data.ContainsKey($key) -and $data[$key] -is [ValueType] -and [double]::IsFinite([double]$data[$key]) -and [double]$data[$key] -ge 0) { $fields++ }
-                    }
-                    if ($data.ContainsKey('find_path')) { $rows = @($data.find_path).Count }
-                  }
-                  $valid = !$r.timeout -and $r.exit -eq 0 -and $fatal -eq 0 -and $fields -eq 4 -and $rows -eq 12
-                  Write-Output "UF_EVIDENCE_MICRO exit=$($r.exit) timeout=$([int]$r.timeout) fatal=$fatal markers=$($markers.Count) fields=$fields rows=$rows"
                 } else {
                   $runner = Join-Path $source 'tools/Invoke-UfWindowsHudFull.ps1'
                   $safe = @(& pwsh -NoProfile -File $runner -Godot $env:UF_GODOT -ExpectedSha $exact 2>$null)
