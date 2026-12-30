@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'gameplay') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '68109df6214d28c97bfbf61f49a96169b860a15f') {
+          if ($request.source_sha -cne '0454d7578d6903a025c1bca2443f8cd15a4c62be') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -235,7 +235,7 @@ jobs:
           $private = Join-Path $env:RUNNER_TEMP 'uf-extracted-play-private'
           try {
             New-Item -Path $private -ItemType Directory | Out-Null
-            $archives = @(Get-ChildItem (Join-Path $source '.uf-tmp') -Filter 'UnbrokenFrontier-windows-x64-68109df6214d.zip' -Recurse -File)
+            $archives = @(Get-ChildItem (Join-Path $source '.uf-tmp') -Filter 'UnbrokenFrontier-windows-x64-0454d7578d69.zip' -Recurse -File)
             if ($archives.Count -ne 1) { throw 'archive missing or ambiguous' }
             $extract = Join-Path $private 'game'
             Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath $extract
