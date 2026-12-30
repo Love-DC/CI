@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'gameplay') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '626df3d09908364263caf6a4fc235683fdf186a0') {
+          if ($request.source_sha -cne '01b0151ce2848cc45336851b339c53392ab94ebc') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -72,7 +72,7 @@ jobs:
       - name: Verify native Windows pantry recovery followed by same-save replant
         shell: pwsh
         env:
-          EXPECTED_SHA: 626df3d09908364263caf6a4fc235683fdf186a0
+          EXPECTED_SHA: 01b0151ce2848cc45336851b339c53392ab94ebc
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
@@ -101,7 +101,7 @@ jobs:
             $marker = @($lines | Where-Object { $_ -cmatch '^UF_(NAMED_BERRY_RESCUE|FARM_REPLANT_SAME_SAVE) passed=[0-9]+ total=[0-9]+$' })
             $marker | Write-Output
             foreach ($line in $lines) {
-              if ($line -cmatch '^UF_FARM_REPLANT_DIAG stage=[a-z_]+ last_pass=[0-9]+$') { Write-Output $line }
+              if ($line -cmatch '^UF_FARM_REPLANT_DIAG stage=[a-z_]+ last_pass=[0-9]+$' -or $line -cmatch '^UF_FARM_MATURE_OBS sim_sec=[0-9]{1,4} biomass_pct=[0-9]{1,3} berry=[01] visible=[01] active=[01] corrupt=[01] harvest_paused=[01]$') { Write-Output $line }
             }
             if ($p.ExitCode -ne 0 -or $marker.Count -ne 1 -or $marker[0] -cne $expected[$case] -or @($lines | Where-Object { $_ -cmatch '^(SCRIPT ERROR|ERROR|Parse Error):' }).Count) { throw "Berry case $case failed strict acceptance." }
           }
