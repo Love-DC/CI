@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'gameplay') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne 'a2650752ece35fe79738d8ed1858cd154d7eee4d') {
+          if ($request.source_sha -cne '98470c0f02c1a1a921054b6aeb1b23f2cae00c65') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -69,29 +69,40 @@ jobs:
             throw 'Expected Windows editor or release template missing.'
           }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
-      - name: Check native deterministic chunk generation policy
+      - name: Verify emergency recovery and independent Continue with diagnostic fast wait
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
-          $profile = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'uf-generation-private')
+          $profile = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'uf-natural-emergency-diagnostic')
           $env:APPDATA = $profile.FullName
           $env:LOCALAPPDATA = $profile.FullName
           function Run-Private([string]$stage,[string[]]$arguments) {
             $stdout = Join-Path $profile.FullName "$stage.txt"
-            $p = Start-Process -FilePath $env:UF_GODOT -ArgumentList $arguments -WorkingDirectory $source -PassThru -RedirectStandardOutput $stdout -RedirectStandardError (Join-Path $profile.FullName "$stage.err")
-            if (!$p.WaitForExit(180000)) { $p.Kill($true); throw 'timeout' }
-            return @{ exit = $p.ExitCode; lines = @((Get-Content -LiteralPath $stdout) + (Get-Content -LiteralPath (Join-Path $profile.FullName "$stage.err"))) }
+            $err = Join-Path $profile.FullName "$stage.err"
+            $p = Start-Process -FilePath $env:UF_GODOT -ArgumentList $arguments -WorkingDirectory $source -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $err
+            if (!$p.WaitForExit(360000)) { $p.Kill($true); throw 'timeout' }
+            return @{ exit = $p.ExitCode; lines = @((Get-Content -LiteralPath $stdout) + (Get-Content -LiteralPath $err)) }
           }
           $stage = 'import'
           try {
             $import = Run-Private $stage @('--headless','--path','godot','--editor','--import')
             if ($import.exit -ne 0) { throw 'bad import status' }
-            $stage = 'generation'
-            $case = Run-Private $stage @('--headless','--path','godot','--script','res://scripts/world/test_corruption_generation_policy.gd')
-            $ok = @($case.lines | Where-Object { $_.Trim() -ceq '[CORRUPTION_GENERATION_RESULT] checks=11 failures=0' }).Count
-            $fatal = @($case.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" }).Count
-            Write-Output "UF_GENERATION_POLICY exit=$($case.exit) full_marker=$ok fatal=$fatal"
-            if ($case.exit -ne 0 -or $ok -ne 1 -or $fatal -ne 0) { throw 'bad marker' }
-            Write-Output 'UF_GENERATION_POLICY checks=11 failures=0'
-          } catch { throw "UF_GENERATION_POLICY failed_stage=$stage" }
+            foreach ($stage in @('diagnostic','reload')) {
+              $marker = if ($stage -ceq 'diagnostic') { '^\[NATURAL_EMERGENCY_RESULT\].*diagnostic_wait=true$' } else { '^\[NATURAL_EMERGENCY_CONTINUE\]' }
+              $testArgs = @('--path','godot','--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--audio-driver','Dummy','--script','res://scripts/dev/test_natural_emergency_entry.gd','--',"--uf-natural-$stage")
+              $result = Run-Private $stage $testArgs
+              $seen = @($result.lines | Where-Object { $_ -match $marker }).Count
+              $fatal = @($result.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" }).Count
+              $milestones = [ordered]@{ menu=0; start=0; shortage=0; fed=0; refused=0 }
+              foreach ($line in $result.lines) {
+                if ($line -match '^\[NATURAL_EMERGENCY_START\]') { $milestones.start++ }
+                if ($line -match '^\[NATURAL_EMERGENCY_SHORTAGE\]') { $milestones.shortage++ }
+                if ($line -match '^\[NATURAL_EMERGENCY_FED\]') { $milestones.fed++ }
+                if ($line -match '^\[NATURAL_EMERGENCY_REFUSED\]') { $milestones.refused++ }
+                if ($line -match 'Colony list missing|Requested formal menu control missing|New Colony did not open') { $milestones.menu++ }
+              }
+              Write-Output "UF_EMERGENCY_NATIVE phase=$stage exit=$($result.exit) marker=$seen fatal=$fatal start=$($milestones.start) shortage=$($milestones.shortage) fed=$($milestones.fed) refused=$($milestones.refused) menu_failure=$($milestones.menu)"
+              if ($result.exit -ne 0 -or $seen -ne 1 -or $fatal -ne 0) { throw 'gating failure' }
+            }
+          } catch { throw "UF_EMERGENCY_NATIVE failed_stage=$stage" }
