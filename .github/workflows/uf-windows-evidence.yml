@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'gameplay') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '0454d7578d6903a025c1bca2443f8cd15a4c62be') {
+          if ($request.source_sha -cne '69216acd97029eaef2699b4fb6dc2941f1aef637') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -235,7 +235,7 @@ jobs:
           $private = Join-Path $env:RUNNER_TEMP 'uf-extracted-play-private'
           try {
             New-Item -Path $private -ItemType Directory | Out-Null
-            $archives = @(Get-ChildItem (Join-Path $source '.uf-tmp') -Filter 'UnbrokenFrontier-windows-x64-0454d7578d69.zip' -Recurse -File)
+            $archives = @(Get-ChildItem (Join-Path $source '.uf-tmp') -Filter 'UnbrokenFrontier-windows-x64-69216acd9702.zip' -Recurse -File)
             if ($archives.Count -ne 1) { throw 'archive missing or ambiguous' }
             $extract = Join-Path $private 'game'
             Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath $extract
@@ -299,3 +299,36 @@ jobs:
           }
           if ($dummyErrors) { throw 'UF_AUDIO_AB dummy_gate=failed_due_to_engine_errors' }
           Write-Output 'UF_PACKAGED_AUDIO default_driver=not_tested'
+
+      - name: Verify native wardrobe and gear logistics with isolated Windows profiles
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          $private = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'uf-private-gear-evidence')
+          $test = [ordered]@{
+            logistics = @{ script = 'test_gear_logistics.gd'; markers = @('GEAR PRODUCTION AND HAUL PASS','GEAR CROSS LOCKER AND COMBAT PASS','GEAR LOGISTICS PASS') }
+            wardrobe = @{ script = 'test_resident_gear.gd'; markers = @('GEAR OWNERSHIP PASS','GEAR WINDOW PASS') }
+          }
+          foreach ($case in $test.GetEnumerator()) {
+            try {
+              $profile = New-Item -ItemType Directory -Path (Join-Path $private.FullName ('uf-gear-' + $case.Key))
+              $env:APPDATA = $profile.FullName
+              $env:LOCALAPPDATA = (New-Item -ItemType Directory -Path (Join-Path $profile.FullName 'local')).FullName
+              $env:UF_CI_ISOLATED_PROFILE = $profile.FullName
+              $log = Join-Path $profile.FullName 'engine.log'
+              $argList = @('--path','godot','--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--audio-driver','Dummy','--log-file',('"' + $log + '"'),'--script',('res://scripts/dev/' + $case.Value.script))
+              if ($case.Key -ceq 'wardrobe') { $argList += @('--','--window-test') }
+              $proc = Start-Process -FilePath $env:UF_GODOT -ArgumentList $argList -WorkingDirectory $source -PassThru -RedirectStandardOutput (Join-Path $profile.FullName 'stdout.txt') -RedirectStandardError (Join-Path $profile.FullName 'stderr.txt')
+              if (!$proc.WaitForExit(300000)) { $proc.Kill($true); throw 'timeout' }
+              if (!(Test-Path -LiteralPath $log -PathType Leaf)) { throw 'missing log' }
+              $lines = @(Get-Content -LiteralPath $log)
+              $seen = 0
+              foreach ($marker in $case.Value.markers) {
+                if (@($lines | Where-Object { $_.Trim() -ceq $marker }).Count -eq 1) { $seen++ }
+              }
+              $bad = @($lines | Where-Object { $_ -cmatch '^(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" }).Count
+              Write-Output "UF_GEAR_NATIVE case=$($case.Key) markers=$seen expected=$($case.Value.markers.Count) exit=$($proc.ExitCode) errors=$bad"
+              if ($proc.ExitCode -ne 0 -or $seen -ne $case.Value.markers.Count -or $bad -ne 0) { throw 'marker or error gate' }
+            } catch { throw "UF_GEAR_NATIVE case=$($case.Key) result=failed" }
+          }
