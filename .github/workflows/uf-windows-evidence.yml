@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'gameplay') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '98470c0f02c1a1a921054b6aeb1b23f2cae00c65') {
+          if ($request.source_sha -cne 'b387dadadf2cac085d116320e8a52c7a99cce0ba') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -69,14 +69,15 @@ jobs:
             throw 'Expected Windows editor or release template missing.'
           }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
-      - name: Verify emergency recovery and independent Continue with diagnostic fast wait
+      - name: Verify native warm zoom benchmark collects all phases
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
-          $profile = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'uf-natural-emergency-diagnostic')
+          $profile = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ('uf-ci-warm-zoom-' + [guid]::NewGuid().ToString('N')))
           $env:APPDATA = $profile.FullName
           $env:LOCALAPPDATA = $profile.FullName
+          $env:UF_CI_WARM_ZOOM_PROFILE = $profile.FullName
           function Run-Private([string]$stage,[string[]]$arguments) {
             $stdout = Join-Path $profile.FullName "$stage.txt"
             $err = Join-Path $profile.FullName "$stage.err"
@@ -88,21 +89,11 @@ jobs:
           try {
             $import = Run-Private $stage @('--headless','--path','godot','--editor','--import')
             if ($import.exit -ne 0) { throw 'bad import status' }
-            foreach ($stage in @('diagnostic','reload')) {
-              $marker = if ($stage -ceq 'diagnostic') { '^\[NATURAL_EMERGENCY_RESULT\].*diagnostic_wait=true$' } else { '^\[NATURAL_EMERGENCY_CONTINUE\]' }
-              $testArgs = @('--path','godot','--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--audio-driver','Dummy','--script','res://scripts/dev/test_natural_emergency_entry.gd','--',"--uf-natural-$stage")
-              $result = Run-Private $stage $testArgs
-              $seen = @($result.lines | Where-Object { $_ -match $marker }).Count
-              $fatal = @($result.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" }).Count
-              $milestones = [ordered]@{ menu=0; start=0; shortage=0; fed=0; refused=0 }
-              foreach ($line in $result.lines) {
-                if ($line -match '^\[NATURAL_EMERGENCY_START\]') { $milestones.start++ }
-                if ($line -match '^\[NATURAL_EMERGENCY_SHORTAGE\]') { $milestones.shortage++ }
-                if ($line -match '^\[NATURAL_EMERGENCY_FED\]') { $milestones.fed++ }
-                if ($line -match '^\[NATURAL_EMERGENCY_REFUSED\]') { $milestones.refused++ }
-                if ($line -match 'Colony list missing|Requested formal menu control missing|New Colony did not open') { $milestones.menu++ }
-              }
-              Write-Output "UF_EMERGENCY_NATIVE phase=$stage exit=$($result.exit) marker=$seen fatal=$fatal start=$($milestones.start) shortage=$($milestones.shortage) fed=$($milestones.fed) refused=$($milestones.refused) menu_failure=$($milestones.menu)"
-              if ($result.exit -ne 0 -or $seen -ne 1 -or $fatal -ne 0) { throw 'gating failure' }
-            }
-          } catch { throw "UF_EMERGENCY_NATIVE failed_stage=$stage" }
+            $stage = 'benchmark'
+            $result = Run-Private $stage @('--path','godot','--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--audio-driver','Dummy','--script','res://scripts/dev/perf_probe_warm_zoom_window.gd','--','--uf-warm-zoom')
+            $markers = @($result.lines | Where-Object { $_ -cmatch '^UF_WARM_ZOOM_RESULT valid=[01] lanes=(?:[0-9]|10) stage=(?:done|warmup|zoomrange)$' })
+            $fatal = @($result.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" }).Count
+            Write-Output "UF_WARM_ZOOM_NATIVE exit=$($result.exit) markers=$($markers.Count) fatal=$fatal"
+            if ($markers.Count -eq 1) { Write-Output $markers[0] }
+            if ($result.exit -ne 0 -or $markers.Count -ne 1 -or $markers[0] -cne 'UF_WARM_ZOOM_RESULT valid=1 lanes=10 stage=done' -or $fatal -ne 0) { throw 'gating failure' }
+          } catch { throw "UF_WARM_ZOOM_NATIVE failed_stage=$stage" }
