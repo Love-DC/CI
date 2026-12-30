@@ -82,65 +82,7 @@ jobs:
             $env:APPDATA = $dir.FullName
             $env:LOCALAPPDATA = $dir.FullName
             $env:UF_CI_ISOLATED_PROFILE = $dir.FullName
-            if ($lane -cmatch '^uf-fauna-inspection-(observation|drive)
-            $out = Join-Path $dir.FullName 'stdout.txt'
-            $err = Join-Path $dir.FullName 'stderr.txt'
-            $p = Start-Process -FilePath $env:UF_GODOT -ArgumentList $flags -WorkingDirectory $source -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
-            $timeout = !$p.WaitForExit(360000)
-            if ($timeout) { $p.Kill($true); $p.WaitForExit() }
-            $p.WaitForExit()
-            return @{ exit=$p.ExitCode; timeout=$timeout; lines=@((Get-Content -LiteralPath $out) + (Get-Content -LiteralPath $err)) }
-          }
-          function Errors($r) {
-            return @($r.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" })
-          }
-          try {
-            $importArgs = @('--path','godot','--headless','--audio-driver','Dummy','--editor','--import')
-            $import = Run-Private 'import' $importArgs
-            $errors = @(Errors $import)
-            $translation = '^ERROR: (?:Cannot open file ''|Failed loading resource: )res://(?:localization/unbroken_frontier|addons/maaacks_game_template/base/translations/menus_translations)\.(?:en|fr|zh_CN|zh_TW)\.translation''?\.?$'
-            if (!$import.timeout -and $import.exit -eq 0 -and $errors.Count -gt 0 -and @($errors | Where-Object { $_ -cnotmatch $translation }).Count -eq 0) {
-              $import = Run-Private 'import-retry' $importArgs
-              $errors = @(Errors $import)
-            }
-            Write-Output "UF_EVIDENCE_IMPORT exit=$($import.exit) fatal=$($errors.Count)"
-            if ($import.timeout -or $import.exit -ne 0 -or $errors.Count -ne 0) { throw 'import failed' }
-            $bad = 0
-            foreach ($lane in @('observation','drive')) {
-              $valid = $false
-              try {
-                if ($lane -ceq 'projection') {
-                  $r = Run-Private 'uf-fauna-projection' @('--path','godot','--headless','--audio-driver','Dummy','--script','res://scripts/dev/test_fauna_live_projection.gd')
-                  $expected = 'FAUNA_PROJECTION checks=15 failures=0'
-                  $prefix = '^FAUNA_PROJECTION '
-                } else {
-                  $phase = if ($lane -ceq 'observation') { 'fauna-observation' } else { 'drive-wildlife' }
-                  $r = Run-Private "uf-fauna-inspection-$lane" @('--path','godot','--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--audio-driver','Dummy','--script','res://scripts/dev/test_fauna_inspection_window.gd','--',"--uf-$phase-only")
-                  $expected = 'UF_FAUNA_INSPECTION passed=4 total=4'
-                  $prefix = '^UF_FAUNA_INSPECTION '
-                }
-                $fatal = @(Errors $r).Count
-                $markers = @($r.lines | Where-Object { $_ -cmatch $prefix })
-                $valid = !$r.timeout -and $r.exit -eq 0 -and $fatal -eq 0 -and $markers.Count -eq 1 -and $markers[0] -ceq $expected
-                if ($markers.Count -eq 1 -and $markers[0] -cmatch '^UF_FAUNA_INSPECTION passed=([0-9]+) total=([0-9]+)$') {
-                  $passed = [int]$Matches[1]
-                  $total = [int]$Matches[2]
-                  $first = 0
-                  foreach ($line in $r.lines) {
-                    if ($line -cmatch '^FAUNA_INSPECTION FAIL gate=([1-9][0-9]?)$') { $first = [int]$Matches[1]; break }
-                  }
-                  Write-Output "UF_FAUNA_DIAG lane=$lane passed=$passed total=$total first_assertion_failure=$first"
-                }
-                Write-Output "UF_FAUNA_EVIDENCE lane=$lane exit=$($r.exit) timeout=$([int]$r.timeout) fatal=$fatal markers=$($markers.Count) full=$([int]$valid)"
-              } catch { Write-Output "UF_FAUNA_EVIDENCE_EXCEPTION lane=$lane" }
-              if (!$valid) { $bad++ }
-            }
-            Write-Output "UF_FAUNA_GATE head=$exact failures=$bad"
-            if ($bad -ne 0) { throw 'Fauna projection evidence failed.' }
-          } finally {
-            if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
-          }
-) {
+            if ($lane -cmatch '^uf-fauna-inspection-(observation|drive)$') {
               $addons = Join-Path $dir.FullName 'Godot/app_userdata/Unbroken Frontier/mods'
               New-Item -ItemType Directory -Path $addons -Force | Out-Null
               Copy-Item -LiteralPath (Join-Path $source 'docs/creators/animals/garden.orchard_grazer.json') -Destination (Join-Path $addons 'garden.orchard_grazer.json') -ErrorAction Stop
