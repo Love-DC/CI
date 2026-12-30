@@ -81,7 +81,7 @@ jobs:
             $env:UF_CI_ISOLATED_PROFILE = $profile.FullName
             function Invoke-Private([string]$stage,[string[]]$commandArgs) {
               $log = Join-Path $profile.FullName "$stage.log"
-              $p = Start-Process -FilePath $env:UF_GODOT -ArgumentList ($commandArgs + @('--log-file',('"' + $log + '"'))) -WorkingDirectory $source -PassThru -RedirectStandardOutput (Join-Path $profile.FullName "$stage.stdout") -RedirectStandardError (Join-Path $profile.FullName "$stage.stderr")
+              $p = Start-Process -FilePath $env:UF_GODOT -ArgumentList (@('--log-file',('"' + $log + '"')) + $commandArgs) -WorkingDirectory $source -PassThru -RedirectStandardOutput (Join-Path $profile.FullName "$stage.stdout") -RedirectStandardError (Join-Path $profile.FullName "$stage.stderr")
               if (!$p.WaitForExit(180000)) { $p.Kill($true); throw "timeout_$stage" }
               if (!(Test-Path -LiteralPath $log -PathType Leaf)) { throw "missing_log_$stage" }
               return @{ exit = $p.ExitCode; lines = @(Get-Content -LiteralPath $log) }
@@ -98,4 +98,8 @@ jobs:
             if ($result.exit -eq 1 -and $markers[0] -cmatch ' extra_order=1$') { Write-Output 'UF_MULTI_ORDER_RESULT reproduced' }
             elseif ($result.exit -eq 0 -and $markers[0] -cmatch ' extra_order=0$') { Write-Output 'UF_MULTI_ORDER_RESULT not_reproduced' }
             else { throw 'invalid_exit' }
-          } catch { throw 'UF_MULTI_ORDER_RESULT no_valid_observation' }
+          } catch {
+            $reason = $_.Exception.Message
+            if ($reason -cin @('timeout_import','timeout_probe','missing_log_import','missing_log_probe','import_failed','invalid_probe','invalid_exit')) { Write-Output "UF_MULTI_ORDER_HARNESS reason=$reason" }
+            throw 'UF_MULTI_ORDER_RESULT no_valid_observation'
+          }
