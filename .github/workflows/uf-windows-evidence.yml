@@ -22,7 +22,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
-          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'native-hud-baseline') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
+          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'entry-audio-control') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
           if ($request.source_sha -cne 'ee4fbe50115752b09772de59193abe1e525e6f7d') {
@@ -76,48 +76,49 @@ jobs:
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
           $exact = (git -C $source rev-parse HEAD | Out-String).Trim()
           if ($LASTEXITCODE -ne 0 -or $exact -cne 'ee4fbe50115752b09772de59193abe1e525e6f7d') { throw 'wrong source' }
-          $temp = Join-Path $env:RUNNER_TEMP 'uf-native-cli-private'
-          New-Item -ItemType Directory -Path $temp | Out-Null
-          $log = Join-Path $temp 'runner.log'
+          $temp = Join-Path $env:RUNNER_TEMP 'uf-history-private'
+          function Run-Private([string]$lane,[string[]]$flags) {
+            $dir = New-Item -ItemType Directory -Path (Join-Path $temp $lane) -Force
+            $env:APPDATA = $dir.FullName
+            $env:LOCALAPPDATA = $dir.FullName
+            $env:UF_CI_ISOLATED_PROFILE = $dir.FullName
+            $out = Join-Path $dir.FullName 'stdout.txt'
+            $err = Join-Path $dir.FullName 'stderr.txt'
+            $p = Start-Process -FilePath $env:UF_GODOT -ArgumentList $flags -WorkingDirectory $source -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+            $timeout = !$p.WaitForExit(360000)
+            if ($timeout) { $p.Kill($true); $p.WaitForExit() }
+            $p.WaitForExit()
+            return @{ exit=$p.ExitCode; timeout=$timeout; lines=@((Get-Content -LiteralPath $out) + (Get-Content -LiteralPath $err)) }
+          }
+          function Errors($r) {
+            return @($r.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" })
+          }
           try {
-            $script = Join-Path $source 'tools/check-colony.ps1'
-            $tokens = $null
-            $errors = $null
-            $null = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors)
-            if ($errors.Count) { throw 'runner parse failed' }
-            $PSNativeCommandUseErrorActionPreference = $false
-            $pwsh = (Get-Process -Id $PID).Path
-            & $pwsh -NoProfile -NonInteractive -File $script -Godot $env:UF_GODOT -Suite Hud -Gui -OutputRoot $temp *> $log
-            $exit = $LASTEXITCODE
-            $summaryFiles = @(Get-ChildItem -Path $temp -Filter 'summary.json' -Recurse -File)
-            if ($summaryFiles.Count -ne 1) { throw 'unique summary missing' }
-            $s = Get-Content -LiteralPath $summaryFiles[0].FullName -Raw | ConvertFrom-Json
-            $allowed = @('import','import_import_retry','hud','hud_full','readability','entry-smoke','entry-load-smoke')
-            foreach ($row in @($s.suites)) {
-              $name = if ($row.name -cin $allowed) { $row.name } else { 'other' }
-              $timeout = [int][bool]$row.timeout
-              $diag = @($row.diagnostics).Count
-              Write-Output "UF_LEGACY_LANE name=$name pass=$([int][bool]$row.ok) exit=$([int]$row.exit) timeout=$timeout checks=$([int]$row.total) diagnostics=$diag"
+            $importArgs = @('--path','godot','--headless','--audio-driver','Dummy','--editor','--import')
+            $import = Run-Private 'import' $importArgs
+            $errors = @(Errors $import)
+            $translation = '^ERROR: (?:Cannot open file ''|Failed loading resource: )res://(?:localization/unbroken_frontier|addons/maaacks_game_template/base/translations/menus_translations)\.(?:en|fr|zh_CN|zh_TW)\.translation''?\.?$'
+            if (!$import.timeout -and $import.exit -eq 0 -and $errors.Count -gt 0 -and @($errors | Where-Object { $_ -cnotmatch $translation }).Count -eq 0) {
+              $import = Run-Private 'import-retry' $importArgs
+              $errors = @(Errors $import)
             }
-            $shots = @(Get-ChildItem -Path $summaryFiles[0].DirectoryName -File | Where-Object { $_.Name -cmatch '^0[1-9]_.*\.png$' -and $_.Length -gt 0 }).Count
-            $gitStatus = @(git -C $source status --porcelain -- godot tools)
-            $untracked = @($gitStatus | Where-Object { $_ -cmatch '^\?\? ' }).Count
-            $uid = @($gitStatus | Where-Object { $_ -cmatch '^\?\? .+\.gd\.uid$' }).Count
-            $failed = @($s.suites | Where-Object { !$_.ok })
-            foreach ($row in $failed) {
-              if ($row.name -cnotin $allowed) { continue }
-              $laneLog = Join-Path $summaryFiles[0].DirectoryName ($row.name + '.log')
-              if (!(Test-Path -LiteralPath $laneLog)) { continue }
-              $lines = @(Get-Content -LiteralPath $laneLog)
-              $parse = @($lines | Where-Object { $_ -cmatch '^(SCRIPT ERROR: Parse Error|Parse Error):' }).Count
-              $scriptError = @($lines | Where-Object { $_ -cmatch '^SCRIPT ERROR:' }).Count
-              $error = @($lines | Where-Object { $_ -cmatch '^ERROR:' }).Count
-              $ufRows = @($lines | Where-Object { $_ -cmatch '^\[(READ_RESULT|UF_SUITE_RESULT)\]' }).Count
-              $audio = @($lines | Where-Object { $_ -match '^ERROR: .*audio' }).Count
-              Write-Output "UF_LEGACY_CLASS name=$($row.name) parse=$parse scripts=$scriptError errors=$error audio=$audio markers=$ufRows"
+            Write-Output "UF_EVIDENCE_IMPORT exit=$($import.exit) fatal=$($errors.Count)"
+            if ($import.timeout -or $import.exit -ne 0 -or $errors.Count -ne 0) { throw 'import failed' }
+            foreach ($mode in @('default','dummy')) {
+              $destination = Join-Path $temp ("entry-shot-" + $mode)
+              New-Item -ItemType Directory -Path $destination | Out-Null
+              $flags = @('--path','godot','--windowed','--resolution','1280x720','--language','zh_CN','--rendering-method','gl_compatibility','--fixed-fps','30','--quit-after','16000')
+              if ($mode -ceq 'dummy') { $flags += @('--audio-driver','Dummy') }
+              $flags += @('--','--uf-entry-smoke','--uf-suite-id=entry-smoke','--uf-entry-shot-prefix="' + $destination.Replace('\','/') + '/"')
+              $r = Run-Private ("entry-" + $mode) $flags
+              $fatal = @(Errors $r)
+              $audio = @($fatal | Where-Object { $_ -match '(audio|WASAPI|DirectSound|sound driver)' }).Count
+              $scripts = @($fatal | Where-Object { $_ -cmatch '^(SCRIPT ERROR|Parse Error):' }).Count
+              $markers = @($r.lines | Where-Object { $_ -cmatch '^\[UF_SUITE_RESULT\] suite=entry-smoke total=([1-9]\d*) passed=\1 failed=0 ok=true$' })
+              $shots = @(Get-ChildItem -Path $destination -File | Where-Object { $_.Name -cmatch '^0[1-9]_.*\.png$' -and $_.Length -gt 0 }).Count
+              Write-Output "UF_ENTRY_DIAG mode=$mode exit=$($r.exit) timeout=$([int]$r.timeout) fatal=$($fatal.Count) audio=$audio scripts=$scripts markers=$($markers.Count) shots=$shots"
             }
-            Write-Output "UF_LEGACY_HUD head=$exact exit=$exit shots=$shots changed=$($gitStatus.Count) untracked=$untracked uid=$uid"
-            if ($exit -ne 0 -or !$s.ok) { throw 'Baseline GUI command reproduced failure; see classified lanes.' }
+            Write-Output "UF_ENTRY_DIAG_DONE head=$exact"
           } finally {
             if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
           }
