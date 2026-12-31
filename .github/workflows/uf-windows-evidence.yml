@@ -22,10 +22,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
-          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('resident-management')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
+          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'gameplay') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne 'a124aaa76a2f3a9091a655d46d0fc310e392ec56') {
+          if ($request.source_sha -cne 'c5a415f3b9e7c3436f35aa67ca9ab43156bce658') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -69,56 +69,36 @@ jobs:
             throw 'Expected Windows editor or release template missing.'
           }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
-
-
-
-
-      - name: Verify resident management at two Windows viewport sizes
+      - name: Verify resting resumes after bed loss in native Windows
         shell: pwsh
         env:
-          EXPECTED_SHA: ${{ steps.request.outputs.sha }}
+          EXPECTED_SHA: c5a415f3b9e7c3436f35aa67ca9ab43156bce658
         run: |
           $ErrorActionPreference = 'Stop'
-          try {
-            $source = Join-Path $env:GITHUB_WORKSPACE 'source'
-            $sha = & git -C $source rev-parse HEAD 2>$null
-            if ($LASTEXITCODE -ne 0 -or $sha -cne $env:EXPECTED_SHA) { throw 'source mismatch' }
-            Write-Output "UF_MANAGEMENT_CI source=$sha"
-            $project = Join-Path $source 'godot'
-            $dir = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ('uf-private-commitment-' + [guid]::NewGuid().ToString('N')))).FullName
-            $env:APPDATA = $dir
-            & $env:UF_GODOT --headless --editor --path $project --import *> (Join-Path $dir 'cold.log')
-            if ($LASTEXITCODE -ne 0) { throw 'initial import failed' }
-            & $env:UF_GODOT --headless --editor --path $project --import *> (Join-Path $dir 'import.log')
-            if ($LASTEXITCODE -ne 0 -or (Select-String -LiteralPath (Join-Path $dir 'import.log') -Pattern '^(ERROR|SCRIPT ERROR|Parse Error):' -Quiet)) { throw 'final import failed' }
-            foreach ($file in 'management.en.translation','management.zh_CN.translation') {
-              if (!(Test-Path -LiteralPath (Join-Path $project ('scripts/ui/management/' + $file)) -PathType Leaf)) {
-                Write-Output 'UF_MANAGEMENT_CI stage=required_import_missing'
-                throw 'management translation import did not complete'
-              }
-            }
-            $ok = $true
-            $cases = @(
-              @{key='standard'; size='1280x720'; script='res://scripts/dev/test_colony_management.gd'; mode='--standard'; expected=@('MANAGEMENT clicks=79 failures=0')},
-              @{key='small'; size='900x600'; script='res://scripts/dev/test_colony_management.gd'; mode='--small'; expected=@('MANAGEMENT clicks=79 failures=0')},
-              @{key='gear'; size='900x600'; script='res://scripts/dev/test_management_gear.gd'; mode='--window-test'; expected=@('GEAR OWNERSHIP PASS','GEAR WINDOW PASS')}
-            )
-            foreach ($case in $cases) {
-              $profile = (New-Item -ItemType Directory -Path (Join-Path $dir ('uf-1229-' + [guid]::NewGuid().ToString('N')))).FullName
-              $env:APPDATA = $profile.Replace('\','/')
-              $env:UF_CI_ISOLATED_PROFILE = $env:APPDATA
-              $out = Join-Path $profile 'out.log'
-              $err = Join-Path $profile 'err.log'
-              $argsList = @('--windowed','--rendering-method','gl_compatibility','--audio-driver','Dummy','--language','zh_CN','--max-fps','60','--path',('"' + $project + '"'),'--quit-after','1500','--resolution',$case.size,'--script',$case.script,'--',$case.mode)
-              $proc = Start-Process -FilePath $env:UF_GODOT -ArgumentList $argsList -WorkingDirectory $source -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
-              if (!$proc.WaitForExit(180000)) { $proc.Kill($true); Write-Output "UF_MANAGEMENT_CI mode=$($case.key) timeout=true"; $ok = $false; continue }
-              $log = @(Get-Content -LiteralPath $out,$err)
-              $good = 0
-              foreach ($marker in $case.expected) { if (@($log | Where-Object { $_ -ceq $marker }).Count -eq 1) { $good++ } }
-              $bad = @($log | Where-Object { $_ -cmatch '^(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" })
-              Write-Output "UF_MANAGEMENT_CI mode=$($case.key) markers=$good expected=$($case.expected.Count) exit=$($proc.ExitCode) errors=$($bad.Count)"
-              $ok = $ok -and $proc.ExitCode -eq 0 -and $bad.Count -eq 0 -and $good -eq $case.expected.Count
-            }
-            if (!$ok) { throw 'failed' }
-          } catch { throw 'UF_MANAGEMENT_CI result=failed' }
-          Write-Output 'UF_MANAGEMENT_CI result=passed'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          if ((git -C $source rev-parse HEAD) -cne $env:EXPECTED_SHA) { throw 'Exact checkout differs.' }
+          $project = Join-Path $source 'godot'
+          $tmp = Join-Path $env:RUNNER_TEMP ('uf-bed-repro-' + [guid]::NewGuid().ToString('N'))
+          $env:APPDATA = (New-Item -ItemType Directory -Path (Join-Path $tmp 'import') -Force).FullName
+          foreach ($i in 1..2) {
+            $import = Join-Path $tmp "import-$i.log"
+            & $env:UF_GODOT --headless --audio-driver Dummy --path $project --editor --import *> $import
+            if ($LASTEXITCODE -ne 0 -or ($i -eq 2 -and (Select-String -LiteralPath $import -Pattern '^(SCRIPT ERROR|ERROR|Parse Error):'))) { throw 'Food card source import failed.' }
+          }
+          $env:APPDATA = (New-Item -ItemType Directory -Path (Join-Path $tmp ('uf-resume-rest-lost-bed-' + [guid]::NewGuid().ToString('N')))).FullName
+          $env:APPDATA = $env:APPDATA.Replace('\','/')
+          $env:UF_CI_ISOLATED_PROFILE = $env:APPDATA
+          Write-Output "UF_RESUME_REST_CI source=$env:EXPECTED_SHA"
+          $log = Join-Path $tmp 'native-food.log'
+          $args = @('--audio-driver','Dummy','--log-file',('"' + $log + '"'),'--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--script','res://scripts/dev/test_resume_rest_lost_bed.gd')
+          $p = Start-Process -FilePath $env:UF_GODOT -WorkingDirectory $project -PassThru -ArgumentList $args -RedirectStandardOutput (Join-Path $tmp 'out.log') -RedirectStandardError (Join-Path $tmp 'err.log')
+          if (!$p.WaitForExit(180000)) { $p.Kill($true); throw 'Native food card timed out.' }
+          $p.Refresh()
+          Write-Output "UF_RESUME_REST_LOST_BED exit=$($p.ExitCode)"
+          $lines = @(Get-Content -LiteralPath $log)
+          $marker = @($lines | Where-Object { $_ -cmatch '^UF_RESUME_REST_LOST_BED passed=[0-9]+ total=[0-9]+$' })
+          $marker | Write-Output
+          $failures = @($lines | Where-Object { $_ -cmatch '^GROUP_INPUT FAIL ' })
+          $errors = @($lines | Where-Object { $_ -cmatch '^(SCRIPT ERROR|ERROR|Parse Error):' })
+          Write-Output "UF_RESUME_REST_CI marker=$($marker.Count) failures=$($failures.Count) errors=$($errors.Count)"
+          if ($p.ExitCode -ne 0 -or $marker.Count -ne 1 -or $marker[0] -cne 'UF_RESUME_REST_LOST_BED passed=3 total=3' -or $failures.Count -or $errors.Count) { throw 'Resting fallback did not meet the strict acceptance gate.' }
