@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'personal-meal-source') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '7c2e139ee3627569d66d2087eb2159ed9ed0c95c') {
+          if ($request.source_sha -cne '3d42c4b8971d78b87b952979a1e4c69e2a763f31') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -75,7 +75,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
           $exact = (git -C $source rev-parse HEAD | Out-String).Trim()
-          if ($LASTEXITCODE -ne 0 -or $exact -cne '7c2e139ee3627569d66d2087eb2159ed9ed0c95c') { throw 'wrong source' }
+          if ($LASTEXITCODE -ne 0 -or $exact -cne '3d42c4b8971d78b87b952979a1e4c69e2a763f31') { throw 'wrong source' }
           $temp = Join-Path $env:RUNNER_TEMP 'uf-history-private'
           function Run-Private([string]$lane,[string[]]$flags) {
             $dir = New-Item -ItemType Directory -Path (Join-Path $temp $lane) -Force
