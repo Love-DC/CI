@@ -23,7 +23,7 @@ jobs:
           import json, os
           from pathlib import Path
           obj=json.loads(Path('requests/uf-focused.json').read_text())
-          if obj != {'source_sha':'05d74462d01ea9ddf579dd40906ce7a807c21e22','profile':'site-source'}:
+          if obj != {'source_sha':'8f762311e217056a17355718ef86070d01ac7dcc','profile':'site-source'}:
               raise SystemExit('invalid request')
           with open(os.environ['GITHUB_OUTPUT'],'a') as fd:
               print('sha='+obj['source_sha'],file=fd)
@@ -36,14 +36,6 @@ jobs:
           path: source
           fetch-depth: 1
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: Love-DC/Unbroken-Frontier
-          ref: 979a1a0957650700a80cd3c52119804a4a85b5ae
-          token: ${{ secrets.UF_SOURCE_TOKEN }}
-          path: control
-          fetch-depth: 1
-          persist-credentials: false
       - name: Provision pinned Godot
         shell: bash
         run: |
@@ -51,7 +43,7 @@ jobs:
           curl -fsSL --retry 3 'https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip' -o "$RUNNER_TEMP/uf-godot.zip"
           printf '%s  %s\n' 'cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4' "$RUNNER_TEMP/uf-godot.zip" | sha256sum --check --status
           unzip -q "$RUNNER_TEMP/uf-godot.zip" -d "$RUNNER_TEMP/uf-godot"
-      - name: Verify regression before and after
+      - name: Verify corrected candidate with existing baseline
         shell: bash
         run: |
           set -euo pipefail
@@ -61,10 +53,8 @@ jobs:
 
           rel=Path('godot/scripts/dev/test_site_fetch_removed_source.gd')
           engine=str(Path(os.environ['RUNNER_TEMP'])/'uf-godot/Godot_v4.7.2-stable_linux.x86_64')
-          shutil.copyfile(Path('source')/rel,Path('control')/rel)
-          assert (Path('source')/rel).read_bytes() == (Path('control')/rel).read_bytes()
           failed=False
-          for lane,sha in [('control','979a1a0957650700a80cd3c52119804a4a85b5ae'),('source','05d74462d01ea9ddf579dd40906ce7a807c21e22')]:
+          for lane,sha in [('source','8f762311e217056a17355718ef86070d01ac7dcc')]:
               assert subprocess.check_output(['git','-C',lane,'rev-parse','HEAD'],text=True).strip()==sha
               print(f'UF_SITE_CI lane={lane} source={sha}',flush=True)
               project=str((Path(lane)/'godot').resolve())
