@@ -22,10 +22,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
-          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'import-git-status') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
+          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'native-hud-command') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne 'b309c34e3ca7e5e7e62d0b65e9da1f24aa0218b3') {
+          if ($request.source_sha -cne 'f02be9636604b913b2aa18cf700251ac03f2d9e6') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -75,52 +75,42 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
           $exact = (git -C $source rev-parse HEAD | Out-String).Trim()
-          if ($LASTEXITCODE -ne 0 -or $exact -cne 'b309c34e3ca7e5e7e62d0b65e9da1f24aa0218b3') { throw 'wrong source' }
-          $temp = Join-Path $env:RUNNER_TEMP 'uf-history-private'
-          function Run-Private([string]$lane,[string[]]$flags) {
-            $dir = New-Item -ItemType Directory -Path (Join-Path $temp $lane) -Force
-            $env:APPDATA = $dir.FullName
-            $env:LOCALAPPDATA = $dir.FullName
-            $env:UF_CI_ISOLATED_PROFILE = $dir.FullName
-            $out = Join-Path $dir.FullName 'stdout.txt'
-            $err = Join-Path $dir.FullName 'stderr.txt'
-            $p = Start-Process -FilePath $env:UF_GODOT -ArgumentList $flags -WorkingDirectory $source -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
-            $timeout = !$p.WaitForExit(360000)
-            if ($timeout) { $p.Kill($true); $p.WaitForExit() }
-            $p.WaitForExit()
-            return @{ exit=$p.ExitCode; timeout=$timeout; lines=@((Get-Content -LiteralPath $out) + (Get-Content -LiteralPath $err)) }
-          }
-          function Errors($r) {
-            return @($r.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" })
-          }
+          if ($LASTEXITCODE -ne 0 -or $exact -cne 'f02be9636604b913b2aa18cf700251ac03f2d9e6') { throw 'wrong source' }
+          $temp = Join-Path $env:RUNNER_TEMP 'uf-native-cli-private'
+          New-Item -ItemType Directory -Path $temp | Out-Null
+          $log = Join-Path $temp 'runner.log'
           try {
-            $importArgs = @('--path','godot','--headless','--audio-driver','Dummy','--editor','--import')
-            $import = Run-Private 'import' $importArgs
-            $errors = @(Errors $import)
-            $translation = '^ERROR: (?:Cannot open file ''|Failed loading resource: )res://(?:localization/unbroken_frontier|addons/maaacks_game_template/base/translations/menus_translations)\.(?:en|fr|zh_CN|zh_TW)\.translation''?\.?$'
-            if (!$import.timeout -and $import.exit -eq 0 -and $errors.Count -gt 0 -and @($errors | Where-Object { $_ -cnotmatch $translation }).Count -eq 0) {
-              $import = Run-Private 'import-retry' $importArgs
-              $errors = @(Errors $import)
+            $script = Join-Path $source 'tools/check-colony.ps1'
+            $tokens = $null
+            $errors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors)
+            if ($errors.Count) { throw 'runner parse failed' }
+            $PSNativeCommandUseErrorActionPreference = $false
+            $pwsh = (Get-Process -Id $PID).Path
+            & $pwsh -NoProfile -NonInteractive -File $script -Godot $env:UF_GODOT -Suite Hud -Gui -GuiAudioDriver Dummy -OutputRoot $temp *> $log
+            $exit = $LASTEXITCODE
+            $summaryFiles = @(Get-ChildItem -Path $temp -Filter 'summary.json' -Recurse -File)
+            if ($summaryFiles.Count -ne 1) { throw 'unique summary missing' }
+            $s = Get-Content -LiteralPath $summaryFiles[0].FullName -Raw | ConvertFrom-Json
+            $native = @($s.suites | Where-Object name -ceq 'hud_full')
+            $checks = if ($native.Count -eq 1) { $native[0] } else { $null }
+            if ($null -eq $checks) { throw 'single native HUD entry required' }
+            $sizes = @($checks.viewports | ForEach-Object resolution) -join ','
+            $entry = @($s.suites | Where-Object { $_.name -cin @('entry-smoke','entry-load-smoke') -and $_.ok }).Count
+            $screens = @(Get-ChildItem -Path $summaryFiles[0].DirectoryName -File | Where-Object { $_.Name -cmatch '^0[1-9]_.*\.png Test-Path -LiteralPath (Join-Path $summaryFiles[0].DirectoryName 'hud_full.log') -PathType Leaf
+            Write-Output "UF_NATIVE_HUD head=$exact exit=$exit sizes=$sizes full_checks=$($checks.total) previous_entry=$entry screenshots=$screens log=$([int]$logExists)"
+            if ($exit -ne 0 -or $s.head -cne $exact -or $s.suite -cne 'Hud' -or !$s.gui -or !$s.ok -or !$checks.ok -or $sizes -cne '900x600,1280x720' -or $entry -ne 2 -or $screens -ne 9 -or !$logExists) {
+              throw 'Native command contract failed.'
             }
-            Write-Output "UF_EVIDENCE_IMPORT exit=$($import.exit) fatal=$($errors.Count)"
-            if ($import.timeout -or $import.exit -ne 0 -or $errors.Count -ne 0) { throw 'import failed' }
-            $rows = @(git -C $source -c core.quotePath=false status --porcelain=v1 --untracked-files=all -- godot tools)
-            if ($LASTEXITCODE -ne 0) { throw 'cannot read private checkout state' }
-            $buckets = [ordered]@{ tracked=0; pairedUid=0; pairedImport=0; noTrackedOwner=0; unsupported=0; nonregular=0 }
-            foreach ($row in $rows) {
-              if ($row -cnotmatch '^\?\? ') { $buckets.tracked++; continue }
-              if ($row -cnotmatch '^\?\? (godot/[^"\\]+)$') { $buckets.unsupported++; continue }
-              $path = $Matches[1]
-              if ($path -cmatch '\.(gd|gdshader)\.uid$') { $kind='pairedUid'; $owner=$path.Substring(0,$path.Length-4) }
-              elseif ($path -cmatch '\.(svg|png|jpg|jpeg|webp|wav|ogg|ttf|otf|csv|glb|gltf)\.import$') { $kind='pairedImport'; $owner=$path.Substring(0,$path.Length-7) }
-              else { $buckets.unsupported++; continue }
-              git -C $source ls-files --error-unmatch -- ":(literal)$owner" *> $null
-              if ($LASTEXITCODE -ne 0) { $buckets.noTrackedOwner++; continue }
-              $item = Get-Item -LiteralPath (Join-Path $source $path)
-              if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $buckets.nonregular++; continue }
-              $buckets[$kind]++
+          } finally {
+            if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
+          }
+ -and $_.Length -gt 0 }).Count
+            $logExists = Test-Path -LiteralPath (Join-Path $summaryFiles[0].DirectoryName 'hud_full.log') -PathType Leaf
+            Write-Output "UF_NATIVE_HUD head=$exact exit=$exit sizes=$sizes full_checks=$($checks.total) previous_entry=$entry log=$([int]$logExists)"
+            if ($exit -ne 0 -or $s.head -cne $exact -or $s.suite -cne 'Hud' -or !$s.gui -or !$s.ok -or !$checks.ok -or $sizes -cne '900x600,1280x720' -or $entry -ne 2 -or !$logExists) {
+              throw 'Native command contract failed.'
             }
-            Write-Output "UF_IMPORT_CLASSES head=$exact total=$($rows.Count) tracked=$($buckets.tracked) uid=$($buckets.pairedUid) import=$($buckets.pairedImport) unowned=$($buckets.noTrackedOwner) unsupported=$($buckets.unsupported) nonregular=$($buckets.nonregular)"
           } finally {
             if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
           }
