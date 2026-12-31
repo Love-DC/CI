@@ -104,18 +104,23 @@ jobs:
             }
             Write-Output "UF_EVIDENCE_IMPORT exit=$($import.exit) fatal=$($errors.Count)"
             if ($import.timeout -or $import.exit -ne 0 -or $errors.Count -ne 0) { throw 'import failed' }
-            $rows = @(git -C $source -c core.quotePath=false status --porcelain -- godot tools)
+            $rows = @(git -C $source -c core.quotePath=false status --porcelain=v1 --untracked-files=all -- godot tools)
             if ($LASTEXITCODE -ne 0) { throw 'cannot read private checkout state' }
-            $untracked = @($rows | Where-Object { $_ -cmatch '^\?\? ' })
-            $uid = @($untracked | Where-Object { $_ -cmatch '\.(gd|gdshader)\.uid$' })
-            $generated = 0
-            foreach ($row in $uid) {
-              $path = $row.Substring(3)
-              $owner = $path.Substring(0,$path.Length-4)
+            $buckets = [ordered]@{ tracked=0; pairedUid=0; pairedImport=0; noTrackedOwner=0; unsupported=0; nonregular=0 }
+            foreach ($row in $rows) {
+              if ($row -cnotmatch '^\?\? ') { $buckets.tracked++; continue }
+              if ($row -cnotmatch '^\?\? (godot/[^"\\]+)$') { $buckets.unsupported++; continue }
+              $path = $Matches[1]
+              if ($path -cmatch '\.(gd|gdshader)\.uid$') { $kind='pairedUid'; $owner=$path.Substring(0,$path.Length-4) }
+              elseif ($path -cmatch '\.(svg|png|jpg|jpeg|webp|wav|ogg|ttf|otf|csv|glb|gltf)\.import$') { $kind='pairedImport'; $owner=$path.Substring(0,$path.Length-7) }
+              else { $buckets.unsupported++; continue }
               git -C $source ls-files --error-unmatch -- ":(literal)$owner" *> $null
-              if ($LASTEXITCODE -eq 0) { $generated++ }
+              if ($LASTEXITCODE -ne 0) { $buckets.noTrackedOwner++; continue }
+              $item = Get-Item -LiteralPath (Join-Path $source $path)
+              if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $buckets.nonregular++; continue }
+              $buckets[$kind]++
             }
-            Write-Output "UF_POST_IMPORT_STATUS head=$exact total=$($rows.Count) untracked=$($untracked.Count) uid=$($uid.Count) source_paired_uid=$generated"
+            Write-Output "UF_IMPORT_CLASSES head=$exact total=$($rows.Count) tracked=$($buckets.tracked) uid=$($buckets.pairedUid) import=$($buckets.pairedImport) unowned=$($buckets.noTrackedOwner) unsupported=$($buckets.unsupported) nonregular=$($buckets.nonregular)"
           } finally {
             if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
           }
