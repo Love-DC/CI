@@ -22,10 +22,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
-          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'tree-maturity') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
+          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'source-preflight') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne 'abdbdf36f61a9bb11a24603f7eb760b61b2c7d91') {
+          if ($request.source_sha -cne 'f14ea4ed8acac5044bea7af9678307597e63685a') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -69,51 +69,42 @@ jobs:
             throw 'Expected Windows editor or release template missing.'
           }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
-      - name: Verify independent Windows evidence lanes
+      - name: Verify source binding without exporting
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          $script = Join-Path $source 'tools/build-windows.ps1'
           $exact = (git -C $source rev-parse HEAD | Out-String).Trim()
-          if ($LASTEXITCODE -ne 0 -or $exact -cne 'abdbdf36f61a9bb11a24603f7eb760b61b2c7d91') { throw 'wrong source' }
-          $temp = Join-Path $env:RUNNER_TEMP 'uf-history-private'
-          function Run-Private([string]$lane,[string[]]$flags) {
-            $dir = New-Item -ItemType Directory -Path (Join-Path $temp $lane) -Force
-            $env:APPDATA = $dir.FullName
-            $env:LOCALAPPDATA = $dir.FullName
-            $env:UF_CI_ISOLATED_PROFILE = $dir.FullName
-            $env:UF_CI_REST_FORAGE_PROFILE = $dir.FullName
-            $out = Join-Path $dir.FullName 'stdout.txt'
-            $err = Join-Path $dir.FullName 'stderr.txt'
-            $p = Start-Process -FilePath $env:UF_GODOT -ArgumentList $flags -WorkingDirectory $source -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
-            $timeout = !$p.WaitForExit(240000)
-            if ($timeout) { $p.Kill($true); $p.WaitForExit() }
-            $p.WaitForExit()
-            return @{ exit=$p.ExitCode; timeout=$timeout; lines=@((Get-Content -LiteralPath $out) + (Get-Content -LiteralPath $err)) }
-          }
-          function Errors($r) {
-            return @($r.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" })
+          if ($LASTEXITCODE -ne 0 -or $exact -cne 'f14ea4ed8acac5044bea7af9678307597e63685a') { throw 'wrong source' }
+          function Must-Reject([string]$wanted, [scriptblock]$run) {
+            $rejected = $false
+            try { $null = & $run } catch { $rejected = $_.Exception.Message -ceq $wanted }
+            if (!$rejected) { throw 'Preflight did not reject the intended invalid source' }
           }
           try {
-            $importArgs = @('--path','godot','--headless','--audio-driver','Dummy','--editor','--import')
-            $import = Run-Private 'import' $importArgs
-            $errors = @(Errors $import)
-            $translation = '^ERROR: (?:Cannot open file ''|Failed loading resource: )res://(?:localization/unbroken_frontier|addons/maaacks_game_template/base/translations/menus_translations)\.(?:en|fr|zh_CN|zh_TW)\.translation''?\.?$'
-            if (!$import.timeout -and $import.exit -eq 0 -and $errors.Count -gt 0 -and @($errors | Where-Object { $_ -cnotmatch $translation }).Count -eq 0) {
-              $import = Run-Private 'import-retry' $importArgs
-              $errors = @(Errors $import)
+            $receipt = & $script -Godot $env:UF_GODOT -ExpectedSourceSha $exact -VerifySourceOnly | ConvertFrom-Json
+            if ($receipt.source_sha -cne $exact -or $receipt.worktree_clean -ne $true -or
+                $receipt.godot_version -cnotmatch '^4\.7\.2\.stable(?:\.|$)' -or
+                $receipt.project_path -cne (Join-Path $source 'godot') -or
+                !(Test-Path -LiteralPath (Join-Path $receipt.project_path 'project.godot') -PathType Leaf)) {
+              throw 'Receipt is not bound to the checked-out project and engine'
             }
-            Write-Output "UF_EVIDENCE_IMPORT exit=$($import.exit) fatal=$($errors.Count)"
-            if ($import.timeout -or $import.exit -ne 0 -or $errors.Count -ne 0) { throw 'import failed' }
-            $flags = @('--path','godot','--headless','--audio-driver','Dummy','--fixed-fps','60','res://scenes/dev/tree_loop_test.tscn','--','--uf-tree-mode=unit',("--uf-head=" + $exact))
-            $r = Run-Private 'uf-tree-maturity' $flags
-            $fatal = @(Errors $r).Count
-            $result = @($r.lines | Where-Object { $_ -cmatch ('^\[ISSUE34A_RESULT\] mode=unit ok=true passed=[1-9][0-9]+ failed=0 exit=0 head=' + $exact + '$') })
-            $direct = @($r.lines | Where-Object { $_ -cmatch '^\[ISSUE34A_CHECK\] maturity_boundary_can_seed=true ' }).Count
-            $bounded = @($r.lines | Where-Object { $_ -cmatch '^\[ISSUE34A_CHECK\] bounded_maturity_keeps_next_slice=true ' }).Count
-            $count = if ($result.Count -eq 1 -and $result[0] -cmatch 'passed=([0-9]+)') { [int]$Matches[1] } else { 0 }
-            Write-Output "UF_TREE_MATURITY head=$exact count=$count direct=$direct bounded=$bounded exit=$($r.exit) timeout=$([int]$r.timeout) fatal=$fatal"
-            if ($r.timeout -or $r.exit -ne 0 -or $fatal -ne 0 -or $direct -ne 1 -or $bounded -ne 1 -or $count -lt 60) { throw 'Tree maturity gate failed' }
-          } finally {
-            if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
+            Must-Reject 'Source HEAD does not match the expected GitHub commit SHA.' {
+              & $script -Godot $env:UF_GODOT -ExpectedSourceSha ('0' * 40) -VerifySourceOnly
+            }
+            Must-Reject 'Source verification requires the full expected GitHub commit SHA.' {
+              & $script -Godot $env:UF_GODOT -VerifySourceOnly
+            }
+            $dirty = Join-Path $source ('provenance-probe-' + [guid]::NewGuid().ToString('N'))
+            Set-Content -LiteralPath $dirty -Value 'test'
+            try {
+              Must-Reject 'Build from a clean Git worktree; do not discard local work.' {
+                & $script -Godot $env:UF_GODOT -ExpectedSourceSha $exact -VerifySourceOnly
+              }
+            } finally { Remove-Item -LiteralPath $dirty -Force }
+            if (Test-Path -LiteralPath (Join-Path $source '.uf-tmp')) { throw 'Preflight unexpectedly created a build directory' }
+            Write-Output "UF_SOURCE_PREFLIGHT head=$exact matches=1 wrong_sha_rejected=1 missing_sha_rejected=1 dirty_rejected=1 exported=0"
+          } catch {
+            throw 'Windows source identity preflight failed; no private paths or logs published'
           }
