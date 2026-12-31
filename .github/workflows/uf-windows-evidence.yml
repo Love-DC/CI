@@ -22,10 +22,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
-          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('hunt-retreat')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
+          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('resident-management')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne 'df354f67135621330f10cfb130d77ce1695fa2b8') {
+          if ($request.source_sha -cne 'a124aaa76a2f3a9091a655d46d0fc310e392ec56') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -73,7 +73,7 @@ jobs:
 
 
 
-      - name: Exercise exact visible prey continuation and cancellation
+      - name: Verify resident management at two Windows viewport sizes
         shell: pwsh
         env:
           EXPECTED_SHA: ${{ steps.request.outputs.sha }}
@@ -83,7 +83,7 @@ jobs:
             $source = Join-Path $env:GITHUB_WORKSPACE 'source'
             $sha = & git -C $source rev-parse HEAD 2>$null
             if ($LASTEXITCODE -ne 0 -or $sha -cne $env:EXPECTED_SHA) { throw 'source mismatch' }
-            Write-Output "UF_HUNT_CI source=$sha"
+            Write-Output "UF_MANAGEMENT_CI source=$sha"
             $project = Join-Path $source 'godot'
             $dir = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ('uf-private-commitment-' + [guid]::NewGuid().ToString('N')))).FullName
             $env:APPDATA = $dir
@@ -91,27 +91,34 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'initial import failed' }
             & $env:UF_GODOT --headless --editor --path $project --import *> (Join-Path $dir 'import.log')
             if ($LASTEXITCODE -ne 0 -or (Select-String -LiteralPath (Join-Path $dir 'import.log') -Pattern '^(ERROR|SCRIPT ERROR|Parse Error):' -Quiet)) { throw 'final import failed' }
+            foreach ($file in 'management.en.translation','management.zh_CN.translation') {
+              if (!(Test-Path -LiteralPath (Join-Path $project ('scripts/ui/management/' + $file)) -PathType Leaf)) {
+                Write-Output 'UF_MANAGEMENT_CI stage=required_import_missing'
+                throw 'management translation import did not complete'
+              }
+            }
             $ok = $true
-            foreach ($mode in 'natural','cancel') {
-              $profile = (New-Item -ItemType Directory -Path (Join-Path $dir ('uf-named-hunt-' + [guid]::NewGuid().ToString('N')))).FullName
+            $cases = @(
+              @{key='standard'; size='1280x720'; script='res://scripts/dev/test_colony_management.gd'; mode='--standard'; expected=@('MANAGEMENT clicks=79 failures=0')},
+              @{key='small'; size='900x600'; script='res://scripts/dev/test_colony_management.gd'; mode='--small'; expected=@('MANAGEMENT clicks=79 failures=0')},
+              @{key='gear'; size='900x600'; script='res://scripts/dev/test_management_gear.gd'; mode='--window-test'; expected=@('GEAR OWNERSHIP PASS','GEAR WINDOW PASS')}
+            )
+            foreach ($case in $cases) {
+              $profile = (New-Item -ItemType Directory -Path (Join-Path $dir ('uf-1229-' + [guid]::NewGuid().ToString('N')))).FullName
               $env:APPDATA = $profile.Replace('\','/')
               $env:UF_CI_ISOLATED_PROFILE = $env:APPDATA
               $out = Join-Path $profile 'out.log'
               $err = Join-Path $profile 'err.log'
-              $flag = if ($mode -eq 'natural') { '--named-hunt-natural' } else { '--uf-cancel-hunt-after-flight' }
-              $want = if ($mode -eq 'natural') { 'UF_HUNT_WINDOW phase=new passed=6 total=6' } else { 'UF_HUNT_WINDOW phase=new passed=5 total=5' }
-              $argsList = @('--windowed','--fixed-fps','10','--rendering-method','gl_compatibility','--audio-driver','Dummy','--resolution','900x600','--path',('"' + $project + '"'),'--quit-after','4000','--script','res://scripts/dev/test_named_wildlife_hunt_window.gd','--',$flag)
+              $argsList = @('--windowed','--rendering-method','gl_compatibility','--audio-driver','Dummy','--language','zh_CN','--max-fps','60','--path',('"' + $project + '"'),'--quit-after','1500','--resolution',$case.size,'--script',$case.script,'--',$case.mode)
               $proc = Start-Process -FilePath $env:UF_GODOT -ArgumentList $argsList -WorkingDirectory $source -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
-              if (!$proc.WaitForExit(240000)) { $proc.Kill($true); Write-Output "UF_HUNT_CI mode=$mode timeout=true"; $ok = $false; continue }
+              if (!$proc.WaitForExit(180000)) { $proc.Kill($true); Write-Output "UF_MANAGEMENT_CI mode=$($case.key) timeout=true"; $ok = $false; continue }
               $log = @(Get-Content -LiteralPath $out,$err)
-              $score = @($log | Where-Object { $_ -cmatch '^UF_HUNT_WINDOW phase=new passed=\d{1,2} total=\d{1,2}$' })
-              $flight = @($log | Where-Object { $_ -ceq 'HUNT_FLIGHT steps=1' }).Count
-              $unprepared = @($log | Where-Object { $_ -cmatch '^UF_HUNT_FIXTURE positioned=0 prepared=0 ' }).Count
+              $good = 0
+              foreach ($marker in $case.expected) { if (@($log | Where-Object { $_ -ceq $marker }).Count -eq 1) { $good++ } }
               $bad = @($log | Where-Object { $_ -cmatch '^(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" })
-              foreach ($line in $score) { Write-Output "$mode $line" }
-              Write-Output "UF_HUNT_CI mode=$mode one_flight=$flight natural_fixture=$unprepared exit=$($proc.ExitCode) errors=$($bad.Count)"
-              $ok = $ok -and $proc.ExitCode -eq 0 -and $bad.Count -eq 0 -and $score.Count -eq 1 -and $score[0] -ceq $want -and $flight -eq 1 -and $unprepared -eq 1
+              Write-Output "UF_MANAGEMENT_CI mode=$($case.key) markers=$good expected=$($case.expected.Count) exit=$($proc.ExitCode) errors=$($bad.Count)"
+              $ok = $ok -and $proc.ExitCode -eq 0 -and $bad.Count -eq 0 -and $good -eq $case.expected.Count
             }
             if (!$ok) { throw 'failed' }
-          } catch { throw 'UF_HUNT_CI result=failed' }
-          Write-Output 'UF_HUNT_CI result=passed'
+          } catch { throw 'UF_MANAGEMENT_CI result=failed' }
+          Write-Output 'UF_MANAGEMENT_CI result=passed'
