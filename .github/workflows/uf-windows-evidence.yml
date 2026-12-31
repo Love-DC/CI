@@ -11,7 +11,7 @@ jobs:
   windows-evidence:
     if: github.repository == 'Love-DC/CI'
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,10 +22,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
-          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'native-hud-command') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
+          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'gameplay') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne 'ee97091e7ea8485a64a367c9d52adbfb163e053e') {
+          if ($request.source_sha -cne '68479eca200485f4dc5d38ade29eae3b9c950e0f') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -69,43 +69,101 @@ jobs:
             throw 'Expected Windows editor or release template missing.'
           }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
-      - name: Verify independent Windows evidence lanes
+      - name: Verify the same emergency save continues through cooking and pantry delivery
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
-          $exact = (git -C $source rev-parse HEAD | Out-String).Trim()
-          if ($LASTEXITCODE -ne 0 -or $exact -cne 'ee97091e7ea8485a64a367c9d52adbfb163e053e') { throw 'wrong source' }
-          $temp = Join-Path $env:RUNNER_TEMP 'uf-native-cli-private'
-          New-Item -ItemType Directory -Path $temp | Out-Null
-          $log = Join-Path $temp 'runner.log'
+          $profile = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'uf-natural-emergency-diagnostic')
+          $env:APPDATA = $profile.FullName
+          $env:LOCALAPPDATA = $profile.FullName
+          function Run-Private([string]$stage,[string[]]$arguments) {
+            $stdout = Join-Path $profile.FullName "$stage.txt"
+            $err = Join-Path $profile.FullName "$stage.err"
+            $p = Start-Process -FilePath $env:UF_GODOT -ArgumentList $arguments -WorkingDirectory $source -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $err
+            $budget = if ($stage -ceq 'cook') { 1000000 } elseif ($stage -ceq 'first-night') { 390000 } elseif ($stage -ceq 'first-night-cold') { 75000 } else { 360000 }
+            $timedOut = !$p.WaitForExit($budget)
+            if ($timedOut) { $p.Kill($true); $p.WaitForExit() }
+            return @{ exit = $p.ExitCode; timed_out = [int]$timedOut; lines = @((Get-Content -LiteralPath $stdout) + (Get-Content -LiteralPath $err)) }
+          }
+          $stage = 'import'
           try {
-            $script = Join-Path $source 'tools/check-colony.ps1'
-            $tokens = $null
-            $errors = $null
-            $null = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors)
-            if ($errors.Count) { throw 'runner parse failed' }
-            $PSNativeCommandUseErrorActionPreference = $false
-            $pwsh = (Get-Process -Id $PID).Path
-            $aliasedEngine = Join-Path (Split-Path $env:UF_GODOT) 'godot.exe'
-            Copy-Item -LiteralPath $env:UF_GODOT -Destination $aliasedEngine -ErrorAction Stop
-            if ((Get-FileHash -LiteralPath $aliasedEngine).Hash -cne (Get-FileHash -LiteralPath $env:UF_GODOT).Hash) { throw 'Engine alias bytes changed.' }
-            $env:UF_GODOT = $aliasedEngine
-            & $pwsh -NoProfile -NonInteractive -File $script -Godot $env:UF_GODOT -Suite Hud -Gui -GuiAudioDriver Dummy -OutputRoot $temp *> $log
-            $exit = $LASTEXITCODE
-            $summaryFiles = @(Get-ChildItem -Path $temp -Filter 'summary.json' -Recurse -File)
-            if ($summaryFiles.Count -ne 1) { throw 'unique summary missing' }
-            $s = Get-Content -LiteralPath $summaryFiles[0].FullName -Raw | ConvertFrom-Json
-            $native = @($s.suites | Where-Object name -ceq 'hud_full')
-            $checks = if ($native.Count -eq 1) { $native[0] } else { $null }
-            if ($null -eq $checks) { throw 'single native HUD entry required' }
-            $sizes = @($checks.viewports | ForEach-Object resolution) -join ','
-            $entry = @($s.suites | Where-Object { $_.name -cin @('entry-smoke','entry-load-smoke') -and $_.ok }).Count
-            $logExists = Test-Path -LiteralPath (Join-Path $summaryFiles[0].DirectoryName 'hud_full.log') -PathType Leaf
-            Write-Output "UF_NATIVE_HUD head=$exact exit=$exit sizes=$sizes full_checks=$($checks.total) previous_entry=$entry log=$([int]$logExists)"
-            if ($exit -ne 0 -or $s.head -cne $exact -or $s.suite -cne 'Hud' -or !$s.gui -or !$s.ok -or !$checks.ok -or $sizes -cne '900x600,1280x720' -or $entry -ne 2 -or !$logExists) {
-              throw 'Native command contract failed.'
+            $import = Run-Private $stage @('--headless','--path','godot','--editor','--import')
+            if ($import.exit -ne 0) { throw 'bad import status' }
+            foreach ($stage in @('diagnostic')) {
+              $marker = if ($stage -ceq 'diagnostic') { '^\[NATURAL_EMERGENCY_RESULT\].*diagnostic_wait=true$' } else { '^\[NATURAL_EMERGENCY_CONTINUE\]' }
+              $testArgs = @('--path','godot','--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--audio-driver','Dummy','--script','res://scripts/dev/test_natural_emergency_entry.gd','--',"--uf-natural-$stage")
+              $result = Run-Private $stage $testArgs
+              $seen = @($result.lines | Where-Object { $_ -match $marker }).Count
+              $fatal = @($result.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" }).Count
+              $milestones = [ordered]@{ menu=0; start=0; shortage=0; fed=0; refused=0 }
+              foreach ($line in $result.lines) {
+                if ($line -match '^\[NATURAL_EMERGENCY_START\]') { $milestones.start++ }
+                if ($line -match '^\[NATURAL_EMERGENCY_SHORTAGE\]') { $milestones.shortage++ }
+                if ($line -match '^\[NATURAL_EMERGENCY_FED\]') { $milestones.fed++ }
+                if ($line -match '^\[NATURAL_EMERGENCY_REFUSED\]') { $milestones.refused++ }
+                if ($line -match 'Colony list missing|Requested formal menu control missing|New Colony did not open') { $milestones.menu++ }
+              }
+              Write-Output "UF_EMERGENCY_NATIVE phase=$stage exit=$($result.exit) marker=$seen fatal=$fatal start=$($milestones.start) shortage=$($milestones.shortage) fed=$($milestones.fed) refused=$($milestones.refused) menu_failure=$($milestones.menu)"
+              if ($result.exit -ne 0 -or $seen -ne 1 -or $fatal -ne 0) { throw 'gating failure' }
             }
-          } finally {
-            if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
+            $stage = 'cook'
+            $copyPath = Join-Path $env:RUNNER_TEMP 'uf-post-emergency-cook'
+            Copy-Item -LiteralPath $profile.FullName -Destination $copyPath -Recurse
+            $env:APPDATA = $copyPath
+            $env:LOCALAPPDATA = $copyPath
+            $result = Run-Private $stage @('--path','godot','--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--audio-driver','Dummy','--script','res://scripts/dev/test_post_emergency_cooking.gd','--','--uf-post-emergency-cook')
+            $markers = @($result.lines | Where-Object { $_ -cmatch '^\[POST_EMERGENCY_RESULT\] phase=reload passed=[0-9]+ total=[0-9]+ failed=[0-9]+$' })
+            $fatal = @($result.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" }).Count
+            $last = 'none'
+            $checksPassed = 0
+            $checksFailed = 0
+            $progress = 0
+            foreach ($line in $result.lines) {
+              if ($line -cmatch '^\[POST_EMERGENCY_PROGRESS\]') { $progress++; continue }
+              if ($line -cmatch '^\[POST_EMERGENCY_FAILED\]') { $checksFailed++; continue }
+              if ($line -cnotmatch '^\[POST_EMERGENCY_PASS\]') { continue }
+              $checksPassed++
+              $last = switch -Regex ($line) {
+                'save hash|official menu|colony list|real Continue|enters ColonyWorld' { 'menu'; break }
+                'real 3x|scout|scouted' { 'scout'; break }
+                'architect entry|legal site|blueprint' { 'blueprint'; break }
+                'natural construction|capture built' { 'construction'; break }
+                'berries|berry recipe|pantry receives' { 'ingredients'; break }
+                'context action|capture order|enqueued' { 'order'; break }
+                'meal in the pantry|capture stocked' { 'meal'; break }
+                'F5|write test witness' { 'save'; break }
+                default { $last }
+              }
+            }
+            Write-Output "UF_POST_EMERGENCY_DIAG timeout=$($result.timed_out) last=$last passed=$checksPassed failed=$checksFailed progress=$progress"
+            Write-Output "UF_POST_EMERGENCY_NATIVE exit=$($result.exit) marker=$($markers.Count) fatal=$fatal"
+            if ($markers.Count -eq 1) { Write-Output $markers[0] }
+            if ($result.timed_out -ne 0 -or $result.exit -ne 0 -or $markers.Count -ne 1 -or $markers[0] -cnotmatch '^\[POST_EMERGENCY_RESULT\] phase=reload passed=([1-9][0-9]*) total=\1 failed=0$' -or $fatal -ne 0) { throw 'cooking gate' }
+            $env:UF_CI_ISOLATED_PROFILE = $copyPath
+            foreach ($stage in @('eat')) {
+              $target = if ($stage -ceq 'eat') { 'UF_FIRST_MEAL_EAT_PASSED' } else { 'UF_FIRST_MEAL_EAT_COLD_PASSED' }
+              $result = Run-Private $stage @('--path','godot','--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--audio-driver','Dummy','--script','res://scripts/dev/test_fresh_meal_ingestion.gd','--',"--uf-post-emergency-$stage")
+              $n = @($result.lines | Where-Object { $_ -ceq $target }).Count
+              $fatal = @($result.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" }).Count
+              Write-Output "UF_MEAL_CONTINUITY phase=$stage exit=$($result.exit) timeout=$($result.timed_out) marker=$n fatal=$fatal"
+              if ($result.timed_out -ne 0 -or $result.exit -ne 0 -or $n -ne 1 -or $fatal -ne 0) { throw 'meal continuity gate' }
+            }
+            foreach ($stage in @('first-night','first-night-cold')) {
+              $isCold = $stage -ceq 'first-night-cold'
+              $script = if ($isCold) { 'res://scripts/dev/test_first_night_cold_resume.gd' } else { 'res://scripts/dev/test_first_night_after_meal.gd' }
+              $flag = if ($isCold) { '--uf-first-night-cold-resume-only' } else { '--uf-first-night-after-meal' }
+              $expected = if ($isCold) { 'UF_FIRST_NIGHT_COLD_RESUME stage=ok' } else { 'UF_FIRST_NIGHT_AFTER_MEAL_PASSED' }
+              $r = Run-Private $stage @('--path','godot','--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--audio-driver','Dummy','--script',$script,'--',$flag)
+              $fatal = @($r.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" }).Count
+              $marks = @($r.lines | Where-Object { $_ -ceq $expected }).Count
+              $phases = @($r.lines | Where-Object { $_ -cmatch '^UF_FIRST_NIGHT_DIAG phase=[0-9]+ result=[a-z_]+' })
+              $want = @(1..20 | ForEach-Object { "UF_FIRST_NIGHT_DIAG phase=$_ result=pass" })
+              $match = $isCold -or (($phases -join '|') -ceq ($want -join '|'))
+              Write-Output "UF_FIRST_NIGHT_GATE head=68479eca200485f4dc5d38ade29eae3b9c950e0f phase=$stage exit=$($r.exit) timeout=$($r.timed_out) markers=$marks milestones=$($phases.Count) fatal=$fatal"
+              if ($r.exit -ne 0 -or $r.timed_out -ne 0 -or $fatal -ne 0 -or $marks -ne 1 -or !$match) { throw 'first-night evidence failed' }
+            }
+          } catch { throw "UF_EMERGENCY_NATIVE failed_stage=$stage" } finally {
+            Remove-Item -LiteralPath $profile.FullName -Recurse -Force -ErrorAction SilentlyContinue
+            if ($copyPath) { Remove-Item -LiteralPath $copyPath -Recurse -Force -ErrorAction SilentlyContinue }
           }
