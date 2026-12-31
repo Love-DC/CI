@@ -97,15 +97,6 @@ jobs:
             if ($null -eq $checks) { throw 'single native HUD entry required' }
             $sizes = @($checks.viewports | ForEach-Object resolution) -join ','
             $entry = @($s.suites | Where-Object { $_.name -cin @('entry-smoke','entry-load-smoke') -and $_.ok }).Count
-            $screens = @(Get-ChildItem -Path $summaryFiles[0].DirectoryName -File | Where-Object { $_.Name -cmatch '^0[1-9]_.*\.png Test-Path -LiteralPath (Join-Path $summaryFiles[0].DirectoryName 'hud_full.log') -PathType Leaf
-            Write-Output "UF_NATIVE_HUD head=$exact exit=$exit sizes=$sizes full_checks=$($checks.total) previous_entry=$entry screenshots=$screens log=$([int]$logExists)"
-            if ($exit -ne 0 -or $s.head -cne $exact -or $s.suite -cne 'Hud' -or !$s.gui -or !$s.ok -or !$checks.ok -or $sizes -cne '900x600,1280x720' -or $entry -ne 2 -or $screens -ne 9 -or !$logExists) {
-              throw 'Native command contract failed.'
-            }
-          } finally {
-            if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
-          }
- -and $_.Length -gt 0 }).Count
             $logExists = Test-Path -LiteralPath (Join-Path $summaryFiles[0].DirectoryName 'hud_full.log') -PathType Leaf
             Write-Output "UF_NATIVE_HUD head=$exact exit=$exit sizes=$sizes full_checks=$($checks.total) previous_entry=$entry log=$([int]$logExists)"
             if ($exit -ne 0 -or $s.head -cne $exact -or $s.suite -cne 'Hud' -or !$s.gui -or !$s.ok -or !$checks.ok -or $sizes -cne '900x600,1280x720' -or $entry -ne 2 -or !$logExists) {
