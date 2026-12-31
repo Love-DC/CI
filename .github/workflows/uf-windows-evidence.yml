@@ -22,10 +22,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
-          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('slot-adoption')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
+          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'wildlife-danger') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '082abe6cf6e3b992d3ebd5c18c2f3bb841c687bb') {
+          if ($request.source_sha -cne '979a1a0957650700a80cd3c52119804a4a85b5ae') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -37,14 +37,6 @@ jobs:
           ref: ${{ steps.request.outputs.sha }}
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
-          fetch-depth: 1
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: Love-DC/Unbroken-Frontier
-          ref: a6d910a13eb4cf63821e0f7d8dd5a7e4d1ab47af
-          token: ${{ secrets.UF_SOURCE_TOKEN }}
-          path: control
           fetch-depth: 1
           persist-credentials: false
       - name: Provision verified Godot 4.7.2
@@ -77,78 +69,80 @@ jobs:
             throw 'Expected Windows editor or release template missing.'
           }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
-
-
-
-
-      - name: Verify exact source and immediate placement ownership
+      - name: Verify independent Windows evidence lanes
         shell: pwsh
-        env:
-          EXPECTED_SHA: ${{ steps.request.outputs.sha }}
-          CONTROL_SHA: a6d910a13eb4cf63821e0f7d8dd5a7e4d1ab47af
         run: |
           $ErrorActionPreference = 'Stop'
-          try {
-            $root = Join-Path $env:RUNNER_TEMP ('uf-slot-' + [guid]::NewGuid().ToString('N'))
-            New-Item -ItemType Directory -Path $root | Out-Null
-            $rel = 'godot/scripts/dev/test_architect_slot_binding.gd'
-            $failed = 0
-            foreach ($lane in @('control','source')) {
-              $repo = Join-Path $env:GITHUB_WORKSPACE $lane
-              $actual = (& git -C $repo rev-parse HEAD 2>$null)
-              $expect = if ($lane -eq 'control') { $env:CONTROL_SHA } else { $env:EXPECTED_SHA }
-              if ($LASTEXITCODE -ne 0 -or $actual -cne $expect) { throw 'source mismatch' }
-              Write-Output "UF_SLOT_CI lane=$lane source=$actual"
-              if ($lane -eq 'control') {
-                $from = Join-Path (Join-Path $env:GITHUB_WORKSPACE 'source') $rel
-                $to = Join-Path $repo $rel
-                if (Test-Path -LiteralPath $to) { throw 'control fixture already exists' }
-                Copy-Item -LiteralPath $from -Destination $to
-                if ((Get-FileHash -LiteralPath $from).Hash -ne (Get-FileHash -LiteralPath $to).Hash) { throw 'fixture mismatch' }
-              }
-              $profile = (New-Item -ItemType Directory -Path (Join-Path $root ('uf-architect-slot-' + $lane))).FullName
-              $env:APPDATA = $profile.Replace('\','/')
-              $env:UF_CI_ISOLATED_PROFILE = $env:APPDATA
-              $project = Join-Path $repo 'godot'
-              & $env:UF_GODOT --headless --editor --path $project --import *> (Join-Path $root ($lane + '-import-initial.log'))
-              if ($LASTEXITCODE -ne 0) { throw 'initial import failed' }
-              $import = Join-Path $root ($lane + '-import.log')
-              & $env:UF_GODOT --headless --editor --path $project --import *> $import
-              if ($LASTEXITCODE -ne 0 -or (Select-String -LiteralPath $import -Pattern '^(ERROR|SCRIPT ERROR|Parse Error):' -Quiet)) { throw 'final import failed' }
-              $out = Join-Path $root ($lane + '.out')
-              $err = Join-Path $root ($lane + '.err')
-              $argsList = @('--headless','--audio-driver','Dummy','--path',('"' + $project + '"'),'--script','res://scripts/dev/test_architect_slot_binding.gd','--','--uf-architect-slot-binding')
-              $proc = Start-Process -FilePath $env:UF_GODOT -ArgumentList $argsList -WorkingDirectory $repo -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
-              if (!$proc.WaitForExit(120000)) { $proc.Kill($true); Write-Output "UF_SLOT_CI lane=$lane timeout=true"; throw 'timeout' }
-              $log = @(Get-Content -LiteralPath $out,$err)
-              $got = @($log | Where-Object { $_ -cmatch '^UF_ARCHITECT_SLOT_BINDING passed=[0-4] total=4 stage=(?:profile|launch|initial|save|adopt|load|refused|complete)$' })
-              $expectedRefusal = '^ERROR: \[WorldSave:uf_architect_binding_missing\] load failed: save file missing: .+$'
-              $refused = @($log | Where-Object { $_ -cmatch $expectedRefusal }).Count
-              $fatal = @($log | Where-Object { $_ -cmatch '^(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch $expectedRefusal -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" })
-              $classes = [ordered]@{
-                parse = '(?i)\bparse error\b'
-                invalid_call = '(?i)\binvalid call\b'
-                inference = '(?i)cannot infer|could not infer|no set type|type is being inferred'
-                identifier = '(?i)not declared|not found in (the )?current scope|already declared'
-                launch = '(?i)failed (to )?load|not a valid script|cannot open'
-                scene = '(?i)scene|viewport'
-                native_extension = '(?i)gdextension|dynamic library'
-              }
-              foreach ($entry in $classes.GetEnumerator()) {
-                $count = @($log | Where-Object { $_ -match $entry.Value }).Count
-                if ($count -gt 0) { Write-Output "UF_SLOT_DIAG lane=$lane kind=$($entry.Key) count=$count" }
-              }
-              foreach ($line in $log) {
-                if ($line -cmatch 'test_architect_slot_binding\.gd:(\d{1,3})(?:\D|$)') {
-                  Write-Output "UF_SLOT_DIAG lane=$lane fixture_line=$($Matches[1])"
-                }
-              }
-              foreach ($line in $got) { Write-Output "$lane $line" }
-              Write-Output "UF_SLOT_CI lane=$lane exit=$($proc.ExitCode) errors=$($fatal.Count) expected_refusal=$refused"
-              $want = if ($lane -eq 'control') { 'UF_ARCHITECT_SLOT_BINDING passed=1 total=4 stage=adopt' } else { 'UF_ARCHITECT_SLOT_BINDING passed=4 total=4 stage=complete' }
-              $exitCode = if ($lane -eq 'control') { 1 } else { 0 }
-              if ($got.Count -ne 1 -or $got[0] -cne $want -or $proc.ExitCode -ne $exitCode -or $fatal.Count -ne 0 -or $refused -ne 1) { $failed += 1 }
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          $exact = (git -C $source rev-parse HEAD | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or $exact -cne '979a1a0957650700a80cd3c52119804a4a85b5ae') { throw 'wrong source' }
+          $temp = Join-Path $env:RUNNER_TEMP 'uf-history-private'
+          function Run-Private([string]$lane,[string[]]$flags) {
+            $dir = New-Item -ItemType Directory -Path (Join-Path $temp $lane) -Force
+            $env:APPDATA = $dir.FullName
+            $env:LOCALAPPDATA = $dir.FullName
+            $env:UF_CI_ISOLATED_PROFILE = $dir.FullName
+            if ($lane -cmatch '^uf-fauna-inspection-(danger)$') {
+              $addons = Join-Path $dir.FullName 'Godot/app_userdata/Unbroken Frontier/mods'
+              New-Item -ItemType Directory -Path $addons -Force | Out-Null
+              Copy-Item -LiteralPath (Join-Path $source 'docs/creators/animals/garden.orchard_grazer.json') -Destination (Join-Path $addons 'garden.orchard_grazer.json') -ErrorAction Stop
             }
-            if ($failed -ne 0) { throw 'wrong result' }
-          } catch { throw 'UF_SLOT_CI result=failed' }
-          Write-Output 'UF_SLOT_CI result=passed'
+            $out = Join-Path $dir.FullName 'stdout.txt'
+            $err = Join-Path $dir.FullName 'stderr.txt'
+            $p = Start-Process -FilePath $env:UF_GODOT -ArgumentList $flags -WorkingDirectory $source -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+            $timeout = !$p.WaitForExit(360000)
+            if ($timeout) { $p.Kill($true); $p.WaitForExit() }
+            $p.WaitForExit()
+            return @{ exit=$p.ExitCode; timeout=$timeout; lines=@((Get-Content -LiteralPath $out) + (Get-Content -LiteralPath $err)) }
+          }
+          function Errors($r) {
+            return @($r.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" })
+          }
+          try {
+            $importArgs = @('--path','godot','--headless','--audio-driver','Dummy','--editor','--import')
+            $import = Run-Private 'import' $importArgs
+            $errors = @(Errors $import)
+            $translation = '^ERROR: (?:Cannot open file ''|Failed loading resource: )res://(?:localization/unbroken_frontier|addons/maaacks_game_template/base/translations/menus_translations)\.(?:en|fr|zh_CN|zh_TW)\.translation''?\.?$'
+            if (!$import.timeout -and $import.exit -eq 0 -and $errors.Count -gt 0 -and @($errors | Where-Object { $_ -cnotmatch $translation }).Count -eq 0) {
+              $import = Run-Private 'import-retry' $importArgs
+              $errors = @(Errors $import)
+            }
+            Write-Output "UF_EVIDENCE_IMPORT exit=$($import.exit) fatal=$($errors.Count)"
+            if ($import.timeout -or $import.exit -ne 0 -or $errors.Count -ne 0) { throw 'import failed' }
+            $bad = 0
+            foreach ($lane in @('danger')) {
+              $valid = $false
+              try {
+                if ($lane -ceq 'projection') {
+                  $r = Run-Private 'uf-fauna-projection' @('--path','godot','--headless','--audio-driver','Dummy','--script','res://scripts/dev/test_fauna_live_projection.gd')
+                  $expected = 'FAUNA_PROJECTION checks=15 failures=0'
+                  $prefix = '^FAUNA_PROJECTION '
+                } else {
+                  $phase = 'wildlife-danger'
+                  $r = Run-Private "uf-fauna-inspection-$lane" @('--path','godot','--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--audio-driver','Dummy','--script','res://scripts/dev/test_fauna_inspection_window.gd','--',"--uf-$phase-only")
+                  $expected = 'UF_FAUNA_INSPECTION passed=5 total=5'
+                  $prefix = '^UF_FAUNA_INSPECTION '
+                }
+                $fatal = @(Errors $r).Count
+                $markers = @($r.lines | Where-Object { $_ -cmatch $prefix })
+                $valid = !$r.timeout -and $r.exit -eq 0 -and $fatal -eq 0 -and $markers.Count -eq 1 -and $markers[0] -ceq $expected
+                $passedGates = @($r.lines | Where-Object { $_ -cmatch '^FAUNA_INSPECTION PASS gate=[1-5]$' })
+                if (($passedGates -join ',') -cne 'FAUNA_INSPECTION PASS gate=1,FAUNA_INSPECTION PASS gate=2,FAUNA_INSPECTION PASS gate=3,FAUNA_INSPECTION PASS gate=4,FAUNA_INSPECTION PASS gate=5') { $valid = $false }
+                if ($markers.Count -eq 1 -and $markers[0] -cmatch '^UF_FAUNA_INSPECTION passed=([0-9]+) total=([0-9]+)$') {
+                  $passed = [int]$Matches[1]
+                  $total = [int]$Matches[2]
+                  $first = 0
+                  foreach ($line in $r.lines) {
+                    if ($line -cmatch '^FAUNA_INSPECTION FAIL gate=([1-9][0-9]?)$') { $first = [int]$Matches[1]; break }
+                  }
+                  Write-Output "UF_FAUNA_DIAG lane=$lane passed=$passed total=$total first_assertion_failure=$first"
+                }
+                Write-Output "UF_FAUNA_EVIDENCE lane=$lane exit=$($r.exit) timeout=$([int]$r.timeout) fatal=$fatal markers=$($markers.Count) full=$([int]$valid)"
+              } catch { Write-Output "UF_FAUNA_EVIDENCE_EXCEPTION lane=$lane" }
+              if (!$valid) { $bad++ }
+            }
+            Write-Output "UF_FAUNA_GATE head=$exact failures=$bad"
+            if ($bad -ne 0) { throw 'Fauna projection evidence failed.' }
+          } finally {
+            if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
+          }
