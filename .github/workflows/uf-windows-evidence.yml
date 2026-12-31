@@ -92,6 +92,7 @@ jobs:
             $root = Join-Path $env:RUNNER_TEMP ('uf-slot-' + [guid]::NewGuid().ToString('N'))
             New-Item -ItemType Directory -Path $root | Out-Null
             $rel = 'godot/scripts/dev/test_architect_slot_binding.gd'
+            $failed = 0
             foreach ($lane in @('control','source')) {
               $repo = Join-Path $env:GITHUB_WORKSPACE $lane
               $actual = (& git -C $repo rev-parse HEAD 2>$null)
@@ -122,11 +123,30 @@ jobs:
               $log = @(Get-Content -LiteralPath $out,$err)
               $got = @($log | Where-Object { $_ -cmatch '^UF_ARCHITECT_SLOT_BINDING passed=[0-4] total=4 stage=(?:profile|launch|initial|save|adopt|load|refused|complete)$' })
               $fatal = @($log | Where-Object { $_ -cmatch '^(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" })
+              $classes = [ordered]@{
+                parse = '(?i)\bparse error\b'
+                invalid_call = '(?i)\binvalid call\b'
+                inference = '(?i)cannot infer|could not infer|no set type|type is being inferred'
+                identifier = '(?i)not declared|not found in (the )?current scope|already declared'
+                launch = '(?i)failed (to )?load|not a valid script|cannot open'
+                scene = '(?i)scene|viewport'
+                native_extension = '(?i)gdextension|dynamic library'
+              }
+              foreach ($entry in $classes.GetEnumerator()) {
+                $count = @($log | Where-Object { $_ -match $entry.Value }).Count
+                if ($count -gt 0) { Write-Output "UF_SLOT_DIAG lane=$lane kind=$($entry.Key) count=$count" }
+              }
+              foreach ($line in $log) {
+                if ($line -cmatch 'test_architect_slot_binding\.gd:(\d{1,3})(?:\D|$)') {
+                  Write-Output "UF_SLOT_DIAG lane=$lane fixture_line=$($Matches[1])"
+                }
+              }
               foreach ($line in $got) { Write-Output "$lane $line" }
               Write-Output "UF_SLOT_CI lane=$lane exit=$($proc.ExitCode) errors=$($fatal.Count)"
               $want = if ($lane -eq 'control') { 'UF_ARCHITECT_SLOT_BINDING passed=1 total=4 stage=adopt' } else { 'UF_ARCHITECT_SLOT_BINDING passed=4 total=4 stage=complete' }
               $exitCode = if ($lane -eq 'control') { 1 } else { 0 }
-              if ($got.Count -ne 1 -or $got[0] -cne $want -or $proc.ExitCode -ne $exitCode -or $fatal.Count -ne 0) { throw 'wrong result' }
+              if ($got.Count -ne 1 -or $got[0] -cne $want -or $proc.ExitCode -ne $exitCode -or $fatal.Count -ne 0) { $failed += 1 }
             }
+            if ($failed -ne 0) { throw 'wrong result' }
           } catch { throw 'UF_SLOT_CI result=failed' }
           Write-Output 'UF_SLOT_CI result=passed'
