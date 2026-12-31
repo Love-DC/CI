@@ -22,7 +22,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
-          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'gameplay') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
+          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('gameplay','freeze-regression')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
           if ($request.source_sha -cne '9600add4c185f7e43151598d806f8fed36727642') {
@@ -70,6 +70,7 @@ jobs:
           }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
       - name: Verify Windows build privately inside runner
+        if: steps.request.outputs.profile != 'freeze-regression'
         shell: pwsh
         env:
           EXPECTED_SHA: ${{ steps.request.outputs.sha }}
@@ -300,3 +301,50 @@ jobs:
           if ($dummyErrors) { throw 'UF_AUDIO_AB dummy_gate=failed_due_to_engine_errors' }
           Write-Output 'UF_PACKAGED_AUDIO default_driver=not_tested'
 
+
+      - name: Run versioned final Windows source checks with private logs
+        if: steps.request.outputs.profile == 'freeze-regression'
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ steps.request.outputs.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          try {
+            $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+            $sha = & git -C $source rev-parse HEAD 2>$null
+            if ($LASTEXITCODE -ne 0 -or $sha -cne $env:EXPECTED_SHA) { throw 'source mismatch' }
+            Write-Output "UF_FREEZE_SOURCE sha=$sha"
+            $root = Join-Path $env:RUNNER_TEMP 'uf-freeze-private'
+            New-Item -ItemType Directory -Path $root | Out-Null
+            $expected = @{
+              Rules = @('import','builtin_items','module_catalog','official_mod_save')
+              All = @('import','health_state','underground_ledger','power_grid','power_grid_integration','progress_units','tech_catalog','industrial_survival','cargo','hud','hud_full','readability','farming','growing','cooking','dining','recovery','site_edges','site_queue','site_prepare','site_verify')
+            }
+            $allOK = $true
+            foreach ($suite in 'Rules','All') {
+              $dir = Join-Path $root $suite
+              $script = Join-Path $source 'tools/check-colony.ps1'
+              $argsList = @('-NoProfile','-NonInteractive','-File',('"' + $script + '"'),'-Godot',('"' + $env:UF_GODOT + '"'),'-Suite',$suite,'-OutputRoot',('"' + $dir + '"'))
+              $proc = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -ArgumentList $argsList -WorkingDirectory $source -RedirectStandardOutput (Join-Path $root "$suite.stdout") -RedirectStandardError (Join-Path $root "$suite.stderr") -PassThru
+              if (!$proc.WaitForExit(1000000)) { $proc.Kill($true); Write-Output "UF_FREEZE_SUITE suite=$suite result=timeout"; $allOK = $false; continue }
+              $summary = @(Get-ChildItem -LiteralPath $dir -Filter 'summary.json' -Recurse -File -ErrorAction SilentlyContinue)
+              if ($summary.Count -ne 1) { Write-Output "UF_FREEZE_SUITE suite=$suite result=missing_summary exit=$($proc.ExitCode)"; $allOK = $false; continue }
+              $data = Get-Content -LiteralPath $summary[0].FullName -Raw | ConvertFrom-Json
+              $ok = $proc.ExitCode -eq 0 -and $data.ok -eq $true -and $data.head -ceq $sha -and $data.suite -ceq $suite -and @($data.suites).Count -eq $expected[$suite].Count
+              foreach ($name in $expected[$suite]) {
+                $rows = @($data.suites | Where-Object { $_.name -ceq $name })
+                if ($rows.Count -ne 1) { Write-Output "UF_FREEZE_ROW suite=$suite case=$name result=not_run"; $ok = $false; continue }
+                $row = $rows[0]
+                $count = [int]$row.total
+                $pass = $row.ok -eq $true -and $row.exit -eq 0 -and !$row.timeout -and ($name -ceq 'import' -or $count -gt 0)
+                Write-Output "UF_FREEZE_ROW suite=$suite case=$name pass=$pass checks=$count exit=$([int]$row.exit)"
+                $ok = $ok -and $pass
+              }
+              Write-Output "UF_FREEZE_SUITE suite=$suite result=$ok"
+              $allOK = $allOK -and $ok
+            }
+            if (!$allOK) { throw 'source checks failed' }
+          } catch {
+            throw 'UF_FREEZE_SOURCE_WINDOWS result=failed'
+          }
+          Write-Output 'UF_FREEZE_SOURCE_WINDOWS result=passed'
