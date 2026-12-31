@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'natural-day') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '00f5148d0be100a259dbda30fb712cf28eb7358a') {
+          if ($request.source_sha -cne '9a91173e36d6bb4c5f9c8f30c0a28f8a7966e76d') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -93,6 +93,7 @@ jobs:
             $fatal = @($d.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" }).Count
             $rows = @($d.lines | Where-Object { $_ -cmatch '^UF_NATURAL_COLONY_DAY stage=(launch|construction|food_source|cook|running|colony_lost|clock_changed|food|rest|complete|wall_timeout|checkpoint_failed) elapsed=\d+ stocked=[01] fed=[012] rested=[012] alive=[01] crossed=[01]$' })
             if ($rows.Count -eq 1) { Write-Output $rows[0] }
+            @($d.lines | Where-Object { $_ -cmatch '^UF_NATURAL_DAY_TIMING phase=(first_meal|milestone|finish) wall_ms=[0-9]+ sim_ms=[0-9]+ process_frames=[0-9]+ physics_frames=[0-9]+ speed_milli=[0-9]+$' } | Select-Object -First 8) | ForEach-Object { Write-Output $_ }
             $buildBlock = @($d.lines | Where-Object { $_ -cmatch '^UF_NATURAL_DAY_BUILD_BLOCK stage=(setup|speed_control|speed_selected|scout_order|scout_arrival|build_menu|valid_site|pointer_placed|completion) step=[0-4] status=(unknown|waiting_for_materials|ready_to_build|under_construction|building|complete)$' })
             if ($buildBlock.Count -eq 1) { Write-Output $buildBlock[0] }
             Write-Output "UF_NATURAL_DAY_GATE source=${{ steps.request.outputs.sha }} exit=$($d.exit) timeout=$($d.timeout) fatal=$fatal marks=$($rows.Count)"
