@@ -22,10 +22,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
-          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('micro')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
+          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('tree-partition')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '9d4437c8c8e912838dc270bd34b9f87d52246721') {
+          if ($request.source_sha -cne '18afb17c8d7c538abafe1556141df72b8ef36dcb') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -70,7 +70,8 @@ jobs:
           }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
 
-      - name: Verify the opt-in native Windows microbenchmark
+
+      - name: Reproduce tree growth partitioning without changing ecology
         shell: pwsh
         env:
           EXPECTED_SHA: ${{ steps.request.outputs.sha }}
@@ -80,27 +81,23 @@ jobs:
             $source = Join-Path $env:GITHUB_WORKSPACE 'source'
             $sha = & git -C $source rev-parse HEAD 2>$null
             if ($LASTEXITCODE -ne 0 -or $sha -cne $env:EXPECTED_SHA) { throw 'source mismatch' }
-            Write-Output "UF_MICRO_CI sha=$sha"
+            Write-Output "UF_TREE_PARTITION source=$sha"
             $project = Join-Path $source 'godot'
-            $profile = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ('uf-ci-micro-' + [guid]::NewGuid().ToString('N')))).FullName
-            $env:APPDATA = $profile
-            $env:UF_CI_MICRO_PROFILE = $profile
-            $env:LOCALAPPDATA = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ('uf-private-local-' + [guid]::NewGuid().ToString('N')))).FullName
-            & $env:UF_GODOT --headless --editor --path $project --import *> (Join-Path $profile 'cold.log')
+            $dir = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ('uf-tree-partition-' + [guid]::NewGuid().ToString('N')))).FullName
+            $env:APPDATA = $dir
+            & $env:UF_GODOT --headless --editor --path $project --import *> (Join-Path $dir 'cold.log')
             if ($LASTEXITCODE -ne 0) { throw 'initial import failed' }
-            & $env:UF_GODOT --headless --editor --path $project --import *> (Join-Path $profile 'import.log')
-            if ($LASTEXITCODE -ne 0 -or (Select-String -LiteralPath (Join-Path $profile 'import.log') -Pattern '^(ERROR|SCRIPT ERROR|Parse Error):' -Quiet)) { throw 'final import failed' }
-            $argsList = @('--path',('"' + $project + '"'),'--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--audio-driver','Dummy','--script','res://scripts/dev/perf_micro.gd','--','--uf-micro')
-            $out = Join-Path $profile 'scenario.stdout'
-            $err = Join-Path $profile 'scenario.stderr'
-            $proc = Start-Process -FilePath $env:UF_GODOT -ArgumentList $argsList -WorkingDirectory $source -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
-            if (!$proc.WaitForExit(360000)) { $proc.Kill($true); Write-Output 'UF_MICRO_CI timeout=true'; throw 'timeout' }
-            $log = @(Get-Content -LiteralPath $out,$err)
-            $result = @($log | Where-Object { $_ -cmatch '^UF_MICRO_RESULT ' })
-            $rows = @($log | Where-Object { $_ -cmatch '^UF_MICRO_NAV row=(?:[1-9]|1[0-2]) us=\d+ fingerprint=\d+:\d+:-?\d+$' })
+            & $env:UF_GODOT --headless --editor --path $project --import *> (Join-Path $dir 'import.log')
+            if ($LASTEXITCODE -ne 0 -or (Select-String -LiteralPath (Join-Path $dir 'import.log') -Pattern '^(ERROR|SCRIPT ERROR|Parse Error):' -Quiet)) { throw 'final import failed' }
+            $out = Join-Path $dir 'tree.log'
+            & $env:UF_GODOT --headless --path $project --quit-after 2000 res://scenes/dev/tree_loop_test.tscn -- '--uf-tree-mode=growth_partition' "--uf-head=$sha" *> $out
+            $exit = $LASTEXITCODE
+            $log = @(Get-Content -LiteralPath $out)
+            $cases = @($log | Where-Object { $_ -cmatch '^\[ISSUE34A_CHECK\] growth_partition_(equal=(?:false|true) direct=\d+ split=\d+|roundtrip=(?:true|false))\s*$' })
+            $results = @($log | Where-Object { $_ -cmatch '^\[ISSUE34A_RESULT\]' })
             $bad = @($log | Where-Object { $_ -cmatch '^(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" })
-            $ok = $result.Count -eq 1 -and $result[0] -cmatch '^UF_MICRO_RESULT ok=true rows=12 scopes=3 fog_us=\d+ hud_us=\d+$'
-            Write-Output "UF_MICRO_CI exit=$($proc.ExitCode) markers=$($result.Count) rows=$($rows.Count) errors=$($bad.Count)"
-            if ($proc.ExitCode -ne 0 -or !$ok -or $rows.Count -ne 12 -or $bad.Count -ne 0) { throw 'failed' }
-          } catch { throw 'UF_MICRO_CI result=failed' }
-          Write-Output 'UF_MICRO_CI result=passed'
+            foreach ($case in $cases) { Write-Output $case.TrimEnd() }
+            Write-Output "UF_TREE_PARTITION exit=$exit markers=$($results.Count) cases=$($cases.Count) errors=$($bad.Count)"
+            if ($exit -ne 2 -or $results.Count -ne 1 -or $results[0] -cne "[ISSUE34A_RESULT] mode=growth_partition ok=false passed=1 failed=1 exit=2 head=$sha" -or $cases.Count -ne 2 -or @($cases | Where-Object { $_.TrimEnd() -ceq '[ISSUE34A_CHECK] growth_partition_equal=false direct=70 split=69' }).Count -ne 1 -or @($cases | Where-Object { $_.TrimEnd() -ceq '[ISSUE34A_CHECK] growth_partition_roundtrip=true' }).Count -ne 1 -or $bad.Count -ne 0) { throw 'unexpected result' }
+          } catch { throw 'UF_TREE_PARTITION result=not_confirmed' }
+          Write-Output 'UF_TREE_PARTITION result=expected_defect_reproduced'
