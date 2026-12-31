@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'post-night-storage') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne 'd139855f38f4ac3c4f8038282525b10930c38f7d') {
+          if ($request.source_sha -cne '06815b4a09dd35e854a7087bf35efe440a968adc') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -81,7 +81,7 @@ jobs:
             $stdout = Join-Path $profile.FullName "$stage.txt"
             $err = Join-Path $profile.FullName "$stage.err"
             $p = Start-Process -FilePath $env:UF_GODOT -ArgumentList $arguments -WorkingDirectory $source -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $err
-            $budget = if ($stage -ceq 'cook') { 1000000 } elseif ($stage -cin @('first-night','post-night-storage')) { 510000 } elseif ($stage -ceq 'first-night-cold') { 75000 } else { 360000 }
+            $budget = if ($stage -ceq 'cook') { 1000000 } elseif ($stage -cin @('first-night','post-night-storage')) { 510000 } elseif ($stage -cin @('first-night-cold','post-night-storage-cold')) { 75000 } else { 360000 }
             $timedOut = !$p.WaitForExit($budget)
             if ($timedOut) { $p.Kill($true); $p.WaitForExit() }
             return @{ exit = $p.ExitCode; timed_out = [int]$timedOut; lines = @((Get-Content -LiteralPath $stdout) + (Get-Content -LiteralPath $err)) }
@@ -153,15 +153,20 @@ jobs:
               Write-Output "UF_MEAL_CONTINUITY phase=$stage exit=$($result.exit) timeout=$($result.timed_out) marker=$n fatal=$fatal"
               if ($result.timed_out -ne 0 -or $result.exit -ne 0 -or $n -ne 1 -or $fatal -ne 0) { throw 'meal continuity gate' }
             }
-            foreach ($stage in @('first-night','first-night-cold','post-night-storage')) {
-              $isCold = $stage -ceq 'first-night-cold'
+            foreach ($stage in @('first-night','first-night-cold','post-night-storage','post-night-storage-cold')) {
+              $isCold = $stage -cin @('first-night-cold','post-night-storage-cold')
+              $isStorageCold = $stage -ceq 'post-night-storage-cold'
               $isPost = $stage -ceq 'post-night-storage'
               $script = if ($isCold) { 'res://scripts/dev/test_first_night_cold_resume.gd' } else { 'res://scripts/dev/test_first_night_after_meal.gd' }
-              $flag = if ($isCold) { '--uf-first-night-cold-resume-only' } elseif ($isPost) { '--uf-post-night-wood-storage' } else { '--uf-first-night-after-meal' }
-              $expected = if ($isCold) { 'UF_FIRST_NIGHT_COLD_RESUME stage=ok' } elseif ($isPost) { 'UF_POST_NIGHT_WOOD_STORAGE_PASSED' } else { 'UF_FIRST_NIGHT_AFTER_MEAL_PASSED' }
+              $flag = if ($isStorageCold) { '--uf-post-night-wood-storage-cold-only' } elseif ($isCold) { '--uf-first-night-cold-resume-only' } elseif ($isPost) { '--uf-post-night-wood-storage' } else { '--uf-first-night-after-meal' }
+              $expected = if ($isStorageCold) { 'UF_POST_NIGHT_WOOD_STORAGE_COLD stage=ok' } elseif ($isCold) { 'UF_FIRST_NIGHT_COLD_RESUME stage=ok' } elseif ($isPost) { 'UF_POST_NIGHT_WOOD_STORAGE_PASSED' } else { 'UF_FIRST_NIGHT_AFTER_MEAL_PASSED' }
               $r = Run-Private $stage @('--path','godot','--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--audio-driver','Dummy','--script',$script,'--',$flag)
               $fatal = @($r.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" }).Count
               $marks = @($r.lines | Where-Object { $_ -ceq $expected }).Count
+              if ($isStorageCold) {
+                $states = @($r.lines | Where-Object { $_ -cmatch '^UF_POST_NIGHT_WOOD_STORAGE_COLD stage=(ok|profile|witness|identity|save_mismatch|menu|continue|load|restored_colony|restored_storage|checkpoint_modified)$' })
+                foreach ($state in $states) { Write-Output $state }
+              }
               $phases = @($r.lines | Where-Object { $_ -cmatch '^UF_FIRST_NIGHT_DIAG phase=[0-9]+ result=[a-z_]+' })
               $failedPhases = @($phases | Where-Object { $_ -cmatch '^UF_FIRST_NIGHT_DIAG phase=([0-9]|1[0-9]|2[0-4]) result=(assertion|refused|invalid_witness|failed)$' })
               foreach ($line in $failedPhases) { Write-Output $line }
@@ -170,7 +175,7 @@ jobs:
               $numbers = if ($isPost) { (1..4) + @(21) + (5..13) + (22..24) } else { 1..20 }
               $want = @($numbers | ForEach-Object { "UF_FIRST_NIGHT_DIAG phase=$_ result=pass" })
               $match = $isCold -or (($phases -join '|') -ceq ($want -join '|'))
-              Write-Output "UF_FIRST_NIGHT_GATE head=d139855f38f4ac3c4f8038282525b10930c38f7d phase=$stage exit=$($r.exit) timeout=$($r.timed_out) markers=$marks milestones=$($phases.Count) fatal=$fatal"
+              Write-Output "UF_FIRST_NIGHT_GATE head=06815b4a09dd35e854a7087bf35efe440a968adc phase=$stage exit=$($r.exit) timeout=$($r.timed_out) markers=$marks milestones=$($phases.Count) fatal=$fatal"
               if ($r.exit -ne 0 -or $r.timed_out -ne 0 -or $fatal -ne 0 -or $marks -ne 1 -or !$match) { throw 'first-night evidence failed' }
             }
           } catch { throw "UF_EMERGENCY_NATIVE failed_stage=$stage" } finally {
