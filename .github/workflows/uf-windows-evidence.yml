@@ -90,7 +90,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'initial import failed' }
             & $env:UF_GODOT --headless --editor --path $project --import *> (Join-Path $profile 'import.log')
             if ($LASTEXITCODE -ne 0 -or (Select-String -LiteralPath (Join-Path $profile 'import.log') -Pattern '^(ERROR|SCRIPT ERROR|Parse Error):' -Quiet)) { throw 'final import failed' }
-            $argsList = @('--path',('"' + $project + '"'),'--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--audio-driver','Dummy','--script','res://scripts/dev/test_perf_micro.gd','--','--uf-micro')
+            $argsList = @('--path',('"' + $project + '"'),'--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--audio-driver','Dummy','--script','res://scripts/dev/perf_micro.gd','--','--uf-micro')
             $out = Join-Path $profile 'scenario.stdout'
             $err = Join-Path $profile 'scenario.stderr'
             $proc = Start-Process -FilePath $env:UF_GODOT -ArgumentList $argsList -WorkingDirectory $source -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
