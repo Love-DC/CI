@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'drill-exhaustion') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne 'fb9e8364e38a1a69389c4f164fb44076fc4912be') {
+          if ($request.source_sha -cne 'd981bc112fed649b9fec242695cd6f9875b76ebc') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -75,7 +75,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
           $exact = (git -C $source rev-parse HEAD | Out-String).Trim()
-          if ($LASTEXITCODE -ne 0 -or $exact -cne 'fb9e8364e38a1a69389c4f164fb44076fc4912be') { throw 'wrong source' }
+          if ($LASTEXITCODE -ne 0 -or $exact -cne 'd981bc112fed649b9fec242695cd6f9875b76ebc') { throw 'wrong source' }
           $temp = Join-Path $env:RUNNER_TEMP 'uf-history-private'
           function Run-Private([string]$lane,[string[]]$flags) {
             $dir = New-Item -ItemType Directory -Path (Join-Path $temp $lane) -Force
@@ -106,6 +106,8 @@ jobs:
             if ($import.timeout -or $import.exit -ne 0 -or $errors.Count -ne 0) { throw 'import failed' }
             $r = Run-Private 'uf-drill-one-load-exhaustion' @('--path','godot','--headless','--audio-driver','Dummy','--script','res://scripts/dev/test_drill_one_load.gd','--','--uf-drill-exhaustion')
             $fatal = @(Errors $r).Count
+            $stage = @($r.lines | Where-Object { $_ -cmatch '^UF_DRILL_STAGE [0-9]$' })
+            if ($stage.Count -eq 1) { Write-Output $stage[0] }
             $mark = @($r.lines | Where-Object { $_ -cmatch '^UF_DRILL_ONE_LOAD passed=[0-8] total=8$' })
             $passes = if ($mark.Count -eq 1 -and $mark[0] -cmatch '^UF_DRILL_ONE_LOAD passed=([0-8]) total=8$') { [int]$Matches[1] } else { 0 }
             Write-Output "UF_DRILL_EXHAUSTION head=$exact passes=$passes exit=$($r.exit) timeout=$([int]$r.timeout) fatal=$fatal completion=$($mark.Count)"
