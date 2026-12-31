@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'gameplay') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '801620028ce70ba3244cb2a430bccf58406b18c3') {
+          if ($request.source_sha -cne 'd6d50193de3fef364e2c313e9ae85bc9d14656bb') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -72,7 +72,7 @@ jobs:
       - name: Verify resting resumes after bed loss in native Windows
         shell: pwsh
         env:
-          EXPECTED_SHA: 801620028ce70ba3244cb2a430bccf58406b18c3
+          EXPECTED_SHA: d6d50193de3fef364e2c313e9ae85bc9d14656bb
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
@@ -101,6 +101,11 @@ jobs:
           $detail = @($lines | Where-Object { $_ -cmatch '^UF_RESUME_REST_DETAIL pending=(?:true|false) paused=(?:true|false) manual=(?:true|false) combat=(?:true|false) moving=(?:true|false) working=(?:true|false) alive=(?:true|false) completed_bed=(?:true|false) resting=(?:true|false) stayed=(?:true|false) energy=(?:true|false) other=(?:true|false) other_goal=(?:true|false) claims=(?:true|false) buildings=(?:true|false) cleared=(?:true|false)$' })
           foreach ($line in $detail) { Write-Output $line }
           if ($detail.Count -ne 1) { throw 'Expected one structured rest diagnostic.' }
+          $claims = @($lines | Where-Object { $_ -cmatch '^UF_RESUME_REST_CLAIMS own_before=\d+ own_removed=\d+ foreign_changed=(?:true|false)$' })
+          foreach ($line in $claims) { Write-Output $line }
+          if ($claims.Count -ne 1 -or $claims[0] -cnotmatch '^UF_RESUME_REST_CLAIMS own_before=(\d+) own_removed=(\d+) foreign_changed=false$' -or $Matches[1] -cne $Matches[2]) {
+            throw 'Expected matching release of own claims and no foreign changes.'
+          }
           $failures = @($lines | Where-Object { $_ -cmatch '^GROUP_INPUT FAIL ' })
           $errors = @($lines | Where-Object { $_ -cmatch '^(SCRIPT ERROR|ERROR|Parse Error):' })
           Write-Output "UF_RESUME_REST_CI marker=$($marker.Count) failures=$($failures.Count) errors=$($errors.Count)"
