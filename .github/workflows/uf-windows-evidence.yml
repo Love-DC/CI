@@ -22,10 +22,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
-          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('tree-partition')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
+          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('stockpile-output')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '18afb17c8d7c538abafe1556141df72b8ef36dcb') {
+          if ($request.source_sha -cne '1a9227f4a2d25237c58600092d52b1a1c742c1c8') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -71,7 +71,8 @@ jobs:
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
 
 
-      - name: Reproduce tree growth partitioning without changing ecology
+
+      - name: Observe full and filtered cells at real production commit
         shell: pwsh
         env:
           EXPECTED_SHA: ${{ steps.request.outputs.sha }}
@@ -81,23 +82,34 @@ jobs:
             $source = Join-Path $env:GITHUB_WORKSPACE 'source'
             $sha = & git -C $source rev-parse HEAD 2>$null
             if ($LASTEXITCODE -ne 0 -or $sha -cne $env:EXPECTED_SHA) { throw 'source mismatch' }
-            Write-Output "UF_TREE_PARTITION source=$sha"
+            Write-Output "UF_STOCKPILE_PROBE source=$sha"
             $project = Join-Path $source 'godot'
-            $dir = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ('uf-tree-partition-' + [guid]::NewGuid().ToString('N')))).FullName
+            $dir = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ('uf-stockpile-output-' + [guid]::NewGuid().ToString('N')))).FullName
             $env:APPDATA = $dir
+            $env:UF_CI_ISOLATED_PROFILE = $dir
             & $env:UF_GODOT --headless --editor --path $project --import *> (Join-Path $dir 'cold.log')
             if ($LASTEXITCODE -ne 0) { throw 'initial import failed' }
             & $env:UF_GODOT --headless --editor --path $project --import *> (Join-Path $dir 'import.log')
             if ($LASTEXITCODE -ne 0 -or (Select-String -LiteralPath (Join-Path $dir 'import.log') -Pattern '^(ERROR|SCRIPT ERROR|Parse Error):' -Quiet)) { throw 'final import failed' }
-            $out = Join-Path $dir 'tree.log'
-            & $env:UF_GODOT --headless --path $project --quit-after 2000 res://scenes/dev/tree_loop_test.tscn -- '--uf-tree-mode=growth_partition' "--uf-head=$sha" *> $out
-            $exit = $LASTEXITCODE
-            $log = @(Get-Content -LiteralPath $out)
-            $cases = @($log | Where-Object { $_ -cmatch '^\[ISSUE34A_CHECK\] growth_partition_(equal=(?:false|true) direct=\d+ split=\d+|roundtrip=(?:true|false))\s*$' })
-            $results = @($log | Where-Object { $_ -cmatch '^\[ISSUE34A_RESULT\]' })
+            $out = Join-Path $dir 'out.log'
+            $argsList = @('--headless','--fixed-fps','30','--path',('"' + $project + '"'),'--quit-after','16000','res://scenes/dev/production_test.tscn','--','--uf-production-mode=stockpile_output','--uf-suite-id=uf_stockpile_output')
+            $proc = Start-Process -FilePath $env:UF_GODOT -ArgumentList $argsList -WorkingDirectory $source -RedirectStandardOutput $out -RedirectStandardError (Join-Path $dir 'err.log') -PassThru
+            if (!$proc.WaitForExit(360000)) { $proc.Kill($true); throw 'timeout' }
+            $log = @(Get-Content -LiteralPath $out,(Join-Path $dir 'err.log'))
+            $cases = @($log | Where-Object { $_ -cmatch '^\[(PASS|FAIL)\] (capacity_(?:isolated_profile|fresh|workshop_and_storage|real_inputs|single_order|holding_ready_order|food_gate|retry_exactly_once))(?:\s|$)' } | ForEach-Object { if ($_ -cmatch '^\[(PASS|FAIL)\] (capacity_[a-z_]+)') { "$($Matches[1]) $($Matches[2])" } })
+            $result = @($log | Where-Object { $_ -cmatch '^\[UF_SUITE_RESULT\] suite=uf_stockpile_output total=\d+ passed=\d+ failed=\d+ ok=(?:true|false)$' })
             $bad = @($log | Where-Object { $_ -cmatch '^(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" })
-            foreach ($case in $cases) { Write-Output $case.TrimEnd() }
-            Write-Output "UF_TREE_PARTITION exit=$exit markers=$($results.Count) cases=$($cases.Count) errors=$($bad.Count)"
-            if ($exit -ne 2 -or $results.Count -ne 1 -or $results[0] -cne "[ISSUE34A_RESULT] mode=growth_partition ok=false passed=1 failed=1 exit=2 head=$sha" -or $cases.Count -ne 2 -or @($cases | Where-Object { $_.TrimEnd() -ceq '[ISSUE34A_CHECK] growth_partition_equal=false direct=70 split=69' }).Count -ne 1 -or @($cases | Where-Object { $_.TrimEnd() -ceq '[ISSUE34A_CHECK] growth_partition_roundtrip=true' }).Count -ne 1 -or $bad.Count -ne 0) { throw 'unexpected result' }
-          } catch { throw 'UF_TREE_PARTITION result=not_confirmed' }
-          Write-Output 'UF_TREE_PARTITION result=expected_defect_reproduced'
+            foreach ($case in $cases) { Write-Output "UF_STOCKPILE_CASE $case" }
+            foreach ($line in $result) { Write-Output $line }
+            Write-Output "UF_STOCKPILE_PROBE exit=$($proc.ExitCode) markers=$($result.Count) cases=$($cases.Count) errors=$($bad.Count)"
+            $prereqs = @('isolated_profile','fresh','workshop_and_storage','real_inputs','single_order','retry_exactly_once')
+            $ready = $true
+            foreach ($case in $prereqs) { if (@($cases | Where-Object { $_ -ceq "PASS capacity_$case" }).Count -ne 1) { $ready = $false } }
+            $complete = $bad.Count -eq 0 -and $result.Count -eq 1 -and $cases.Count -eq 8 -and $ready
+            if ($complete -and $proc.ExitCode -ne 0 -and $result[0] -ceq '[UF_SUITE_RESULT] suite=uf_stockpile_output total=8 passed=6 failed=2 ok=false' -and $cases -ccontains 'FAIL capacity_holding_ready_order' -and $cases -ccontains 'FAIL capacity_food_gate') {
+              Write-Output 'UF_STOCKPILE_PROBE result=expected_defect_reproduced'
+            } elseif ($complete -and $proc.ExitCode -eq 0 -and $result[0] -ceq '[UF_SUITE_RESULT] suite=uf_stockpile_output total=8 passed=8 failed=0 ok=true') {
+              Write-Output 'UF_STOCKPILE_PROBE result=defect_not_observed'
+            } else { throw 'unexpected outcome' }
+          } catch { throw 'UF_STOCKPILE_PROBE result=inconclusive' }
+          exit 0
