@@ -22,7 +22,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
-          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'entry-audio-control') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
+          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'first-entry-exact') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
           if ($request.source_sha -cne 'ee4fbe50115752b09772de59193abe1e525e6f7d') {
@@ -104,21 +104,41 @@ jobs:
             }
             Write-Output "UF_EVIDENCE_IMPORT exit=$($import.exit) fatal=$($errors.Count)"
             if ($import.timeout -or $import.exit -ne 0 -or $errors.Count -ne 0) { throw 'import failed' }
-            foreach ($mode in @('default','dummy')) {
-              $destination = Join-Path $temp ("entry-shot-" + $mode)
-              New-Item -ItemType Directory -Path $destination | Out-Null
-              $flags = @('--path','godot','--windowed','--resolution','1280x720','--language','zh_CN','--rendering-method','gl_compatibility','--fixed-fps','30','--quit-after','16000')
-              if ($mode -ceq 'dummy') { $flags += @('--audio-driver','Dummy') }
-              $flags += @('--','--uf-entry-smoke','--uf-suite-id=entry-smoke','--uf-entry-shot-prefix="' + $destination.Replace('\','/') + '/"')
-              $r = Run-Private ("entry-" + $mode) $flags
-              $fatal = @(Errors $r)
+            $official = Join-Path $source 'tools/check-colony.ps1'
+            $scratch = Join-Path $source 'tools/_uf_private_entry_ci.ps1'
+            $text = Get-Content -LiteralPath $official -Raw
+            $i = $text.IndexOf("try {"+[char]10+"    # Godot can report missing")
+            if ($i -lt 0) { $text = $text.Replace([string][char]13,''); $i = $text.IndexOf("try {"+[char]10+"    # Godot can report missing") }
+            $start = $text.IndexOf("    if ("+'$Gui'+") {")
+            $end = $text.IndexOf("        foreach ("+'$n'+" in 1..9)",$start)
+            if ($i -lt 0 -or $start -lt $i -or $end -le $start) { throw 'Original command blocks did not match.' }
+            $entry = $text.Substring($start,$end-$start).Replace("'entry-smoke','entry-load-smoke'","'entry-smoke'")
+            $prefix = $text.Substring(0,$i)
+            foreach ($mode in 'default','dummy') {
+              $piece = $entry
+              if ($mode -ceq 'dummy') { $piece = $piece.Replace("'--fixed-fps','30'","'--audio-driver','Dummy','--fixed-fps','30'") }
+              Set-Content -LiteralPath $scratch -Value ($prefix+"try {"+[char]10+$piece+"    }"+[char]10+"} finally { "+'$results | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $run "summary.json")'+" }")
+              $dir = Join-Path $temp $mode
+              New-Item -ItemType Directory -Path $dir | Out-Null
+              $pwsh = (Get-Process -Id $PID).Path
+              $PSNativeCommandUseErrorActionPreference = $false
+              & $pwsh -NoProfile -NonInteractive -File $scratch -Godot $env:UF_GODOT -Suite Hud -Gui -OutputRoot $dir *> (Join-Path $dir 'driver.log')
+              $exit = $LASTEXITCODE
+              $log = @(Get-ChildItem -Path $dir -File -Filter 'entry-smoke.log' -Recurse)
+              $summary = @(Get-ChildItem -Path $dir -File -Filter 'summary.json' -Recurse)
+              if ($log.Count -ne 1 -or $summary.Count -ne 1) { throw 'Original entry log not produced.' }
+              $s = (Get-Content -LiteralPath $summary[0].FullName -Raw | ConvertFrom-Json).suites
+              if ($s.Count -ne 1 -or $s[0].name -cne 'entry-smoke') { throw 'single legacy scope required' }
+              $lines = @(Get-Content -LiteralPath $log[0].FullName)
+              $fatal = @($lines | Where-Object { $_ -cmatch '^(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" })
               $audio = @($fatal | Where-Object { $_ -match '(audio|WASAPI|DirectSound|sound driver)' }).Count
-              $scripts = @($fatal | Where-Object { $_ -cmatch '^(SCRIPT ERROR|Parse Error):' }).Count
-              $markers = @($r.lines | Where-Object { $_ -cmatch '^\[UF_SUITE_RESULT\] suite=entry-smoke total=([1-9]\d*) passed=\1 failed=0 ok=true$' })
-              $shots = @(Get-ChildItem -Path $destination -File | Where-Object { $_.Name -cmatch '^0[1-9]_.*\.png$' -and $_.Length -gt 0 }).Count
-              Write-Output "UF_ENTRY_DIAG mode=$mode exit=$($r.exit) timeout=$([int]$r.timeout) fatal=$($fatal.Count) audio=$audio scripts=$scripts markers=$($markers.Count) shots=$shots"
+              $scriptErr = @($fatal | Where-Object { $_ -cmatch '^(SCRIPT ERROR|Parse Error):' }).Count
+              $shots = @(Get-ChildItem -Path $summary[0].DirectoryName -File | Where-Object { $_.Name -cmatch '^0[1-9]_.*\.png$' -and $_.Length -gt 0 }).Count
+              Write-Output "UF_ENTRY_EXACT mode=$mode runner_exit=$exit engine_exit=$([int]$s[0].exit) checks=$([int]$s[0].total) passed=$([int][bool]$s[0].ok) fatal=$($fatal.Count) audio=$audio scripts=$scriptErr shots=$shots"
+              if ($mode -ceq 'default' -and ($s[0].ok -or $audio -eq 0)) { break }
             }
-            Write-Output "UF_ENTRY_DIAG_DONE head=$exact"
+            Write-Output "UF_ENTRY_EXACT_DONE head=$exact"
           } finally {
+            if (Test-Path -LiteralPath $scratch) { Remove-Item -LiteralPath $scratch -Force -ErrorAction SilentlyContinue }
             if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
           }
