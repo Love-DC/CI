@@ -22,10 +22,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
-          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('resident-management')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
+          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('stockpile-output')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne 'a025433b71bc0445eca7061147716f6963ab7aef') {
+          if ($request.source_sha -cne 'f17d96120eeb625d690cacc0a5a9321115366256') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -72,8 +72,7 @@ jobs:
 
 
 
-
-      - name: Verify resident management at two Windows viewport sizes
+      - name: Observe full and filtered cells at real production commit
         shell: pwsh
         env:
           EXPECTED_SHA: ${{ steps.request.outputs.sha }}
@@ -83,36 +82,32 @@ jobs:
             $source = Join-Path $env:GITHUB_WORKSPACE 'source'
             $sha = & git -C $source rev-parse HEAD 2>$null
             if ($LASTEXITCODE -ne 0 -or $sha -cne $env:EXPECTED_SHA) { throw 'source mismatch' }
-            Write-Output "UF_MANAGEMENT_CI source=$sha"
+            Write-Output "UF_STOCKPILE_PROBE source=$sha"
             $project = Join-Path $source 'godot'
-            $dir = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ('uf-private-commitment-' + [guid]::NewGuid().ToString('N')))).FullName
-            $env:APPDATA = $dir
+            $dir = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ('uf-stockpile-output-' + [guid]::NewGuid().ToString('N')))).FullName
+            $env:APPDATA = $dir.Replace('\','/')
+            $env:UF_CI_ISOLATED_PROFILE = $env:APPDATA
             & $env:UF_GODOT --headless --editor --path $project --import *> (Join-Path $dir 'cold.log')
             if ($LASTEXITCODE -ne 0) { throw 'initial import failed' }
             & $env:UF_GODOT --headless --editor --path $project --import *> (Join-Path $dir 'import.log')
             if ($LASTEXITCODE -ne 0 -or (Select-String -LiteralPath (Join-Path $dir 'import.log') -Pattern '^(ERROR|SCRIPT ERROR|Parse Error):' -Quiet)) { throw 'final import failed' }
-            $ok = $true
-            $cases = @(
-              @{key='standard'; size='1280x720'; script='res://scripts/dev/test_colony_management.gd'; mode='--standard'; expected=@('MANAGEMENT clicks=79 failures=0')},
-              @{key='small'; size='900x600'; script='res://scripts/dev/test_colony_management.gd'; mode='--small'; expected=@('MANAGEMENT clicks=79 failures=0')},
-              @{key='gear'; size='900x600'; script='res://scripts/dev/test_management_gear.gd'; mode='--window-test'; expected=@('GEAR OWNERSHIP PASS','GEAR WINDOW PASS')}
-            )
-            foreach ($case in $cases) {
-              $profile = (New-Item -ItemType Directory -Path (Join-Path $dir ('uf-1229-' + [guid]::NewGuid().ToString('N')))).FullName
-              $env:APPDATA = $profile.Replace('\','/')
-              $env:UF_CI_ISOLATED_PROFILE = $env:APPDATA
-              $out = Join-Path $profile 'out.log'
-              $err = Join-Path $profile 'err.log'
-              $argsList = @('--windowed','--rendering-method','gl_compatibility','--audio-driver','Dummy','--language','zh_CN','--max-fps','60','--path',('"' + $project + '"'),'--quit-after','1500','--resolution',$case.size,'--script',$case.script,'--',$case.mode)
-              $proc = Start-Process -FilePath $env:UF_GODOT -ArgumentList $argsList -WorkingDirectory $source -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
-              if (!$proc.WaitForExit(180000)) { $proc.Kill($true); Write-Output "UF_MANAGEMENT_CI mode=$($case.key) timeout=true"; $ok = $false; continue }
-              $log = @(Get-Content -LiteralPath $out,$err)
-              $good = 0
-              foreach ($marker in $case.expected) { if (@($log | Where-Object { $_ -ceq $marker }).Count -eq 1) { $good++ } }
-              $bad = @($log | Where-Object { $_ -cmatch '^(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" })
-              Write-Output "UF_MANAGEMENT_CI mode=$($case.key) markers=$good expected=$($case.expected.Count) exit=$($proc.ExitCode) errors=$($bad.Count)"
-              $ok = $ok -and $proc.ExitCode -eq 0 -and $bad.Count -eq 0 -and $good -eq $case.expected.Count
-            }
-            if (!$ok) { throw 'failed' }
-          } catch { throw 'UF_MANAGEMENT_CI result=failed' }
-          Write-Output 'UF_MANAGEMENT_CI result=passed'
+            $out = Join-Path $dir 'out.log'
+            $argsList = @('--headless','--fixed-fps','30','--path',('"' + $project + '"'),'--quit-after','16000','res://scenes/dev/production_test.tscn','--','--uf-production-mode=stockpile_output','--uf-suite-id=uf_stockpile_output')
+            $proc = Start-Process -FilePath $env:UF_GODOT -ArgumentList $argsList -WorkingDirectory $source -RedirectStandardOutput $out -RedirectStandardError (Join-Path $dir 'err.log') -PassThru
+            if (!$proc.WaitForExit(360000)) { $proc.Kill($true); throw 'timeout' }
+            $log = @(Get-Content -LiteralPath $out,(Join-Path $dir 'err.log'))
+            $cases = @($log | Where-Object { $_ -cmatch '^\[(PASS|FAIL)\] (capacity_(?:isolated_profile|fresh|workshop_and_storage|real_inputs|single_order|holding_ready_order|food_gate|retry_exactly_once))(?:\s|$)' } | ForEach-Object { if ($_ -cmatch '^\[(PASS|FAIL)\] (capacity_[a-z_]+)') { "$($Matches[1]) $($Matches[2])" } })
+            $result = @($log | Where-Object { $_ -cmatch '^\[UF_SUITE_RESULT\] suite=uf_stockpile_output total=\d+ passed=\d+ failed=\d+ ok=(?:true|false)$' })
+            $bad = @($log | Where-Object { $_ -cmatch '^(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" })
+            foreach ($case in $cases) { Write-Output "UF_STOCKPILE_CASE $case" }
+            foreach ($line in $result) { Write-Output $line }
+            Write-Output "UF_STOCKPILE_PROBE exit=$($proc.ExitCode) markers=$($result.Count) cases=$($cases.Count) errors=$($bad.Count)"
+            $prereqs = @('isolated_profile','fresh','workshop_and_storage','real_inputs','single_order','holding_ready_order','food_gate','retry_exactly_once')
+            $ready = $true
+            foreach ($case in $prereqs) { if (@($cases | Where-Object { $_ -ceq "PASS capacity_$case" }).Count -ne 1) { $ready = $false } }
+            $complete = $bad.Count -eq 0 -and $result.Count -eq 1 -and $cases.Count -eq 8 -and $ready
+            if ($complete -and $proc.ExitCode -eq 0 -and $result[0] -ceq '[UF_SUITE_RESULT] suite=uf_stockpile_output total=8 passed=8 failed=0 ok=true') {
+              Write-Output 'UF_STOCKPILE_PROBE result=defect_not_observed'
+            } else { throw 'unexpected outcome' }
+          } catch { throw 'UF_STOCKPILE_PROBE result=inconclusive' }
+          exit 0
