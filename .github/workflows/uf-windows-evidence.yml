@@ -22,10 +22,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
-          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('gameplay','freeze-regression')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
+          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('loose-log')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '9600add4c185f7e43151598d806f8fed36727642') {
+          if ($request.source_sha -cne '6d2303798466904fed9ad33381b3664dffac970b') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -69,241 +69,8 @@ jobs:
             throw 'Expected Windows editor or release template missing.'
           }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
-      - name: Verify Windows build privately inside runner
-        if: steps.request.outputs.profile != 'freeze-regression'
-        shell: pwsh
-        env:
-          EXPECTED_SHA: ${{ steps.request.outputs.sha }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
-          $sha = (& git -C $source rev-parse HEAD 2>$null)
-          if ($LASTEXITCODE -ne 0 -or $sha -cne $env:EXPECTED_SHA) {
-            throw 'Private checkout did not match approved source SHA.'
-          }
-          $work = Join-Path $env:RUNNER_TEMP 'uf-private-evidence'
-          New-Item -Path $work -ItemType Directory | Out-Null
-          $pwsh = Join-Path $PSHOME 'pwsh.exe'
-          $script = Join-Path $source 'tools/build-windows.ps1'
-          $tests = Join-Path $source 'tools/test-windows-cold-import.ps1'
-          $testArgs = @('-NoProfile', '-NonInteractive', '-File', ('"' + $tests + '"'), '-Builder', ('"' + $script + '"'))
-          try {
-            $test = Start-Process -FilePath $pwsh -ArgumentList $testArgs -WorkingDirectory $source -RedirectStandardOutput (Join-Path $work 'unit-stdout.txt') -RedirectStandardError (Join-Path $work 'unit-stderr.txt') -Wait -PassThru
-            if ($test.ExitCode -ne 0) { throw 'synthetic checks failed' }
-          } catch { throw 'UF_WINDOWS_COLD_UNIT result=failed' }
-          Write-Output 'UF_WINDOWS_COLD_UNIT result=passed'
-          $buildArgs = @('-NoProfile', '-NonInteractive', '-File', ('"' + $script + '"'), '-Godot', ('"' + $env:UF_GODOT + '"'))
-          $failed = $true
-          try {
-            $process = Start-Process -FilePath $pwsh -ArgumentList $buildArgs -WorkingDirectory $source -RedirectStandardOutput (Join-Path $work 'stdout.txt') -RedirectStandardError (Join-Path $work 'stderr.txt') -Wait -PassThru
-            $failed = $process.ExitCode -ne 0
-          } catch {
-            # Never publish private exception, stderr, stdout, logs or paths.
-            $failed = $true
-          }
-          try {
-            if (Select-String -LiteralPath (Join-Path $work 'stdout.txt') -Pattern '^UF_WINDOWS_COLD_RETRY known_translation_only=true\s*$' -Quiet) {
-              Write-Output 'UF_WINDOWS_RESULT known_cold_translation_retry=true'
-            }
-          } catch { Write-Output 'UF_WINDOWS_RESULT retry_marker_unavailable' }
-          if ($failed) {
-            $failure = 'process_or_preflight'
-            $rules = [ordered]@{
-              'clean_checkout' = 'Build from a clean Git worktree'
-              'engine_version' = 'Expected Godot 4'
-              'import_retry' = 'Godot import retry (failed|logged errors)'
-              'import_bootstrap' = 'Godot import (failed|logged (?:unexpected )?errors)'
-              'export' = 'Godot export (failed|logged errors)'
-              'package_layout' = 'Missing or empty output|not a Windows|Invalid Windows PE'
-              'extracted_package' = 'Missing or changed file after extracting'
-              'startup' = 'Packaged game (did not|exited)'
-            }
-            $stderr = Join-Path $work 'stderr.txt'
-            if (Test-Path -LiteralPath $stderr -PathType Leaf) {
-              foreach ($rule in $rules.GetEnumerator()) {
-                if (Select-String -LiteralPath $stderr -Pattern $rule.Value -Quiet) {
-                  $failure = $rule.Key
-                  break
-                }
-              }
-            }
-            Write-Output "UF_WINDOWS_RESULT failure_stage=$failure"
-            if ($failure -in @('import_bootstrap','import_retry','export','startup')) {
-              # Only predeclared category counts; never print any log contents.
-              $category = [ordered]@{ extension=0; scripts=0; editor_update_parse=0; editor_update_http=0; godot_parse=0; script_parse=0; script_compile=0; script_runtime=0; script_load=0; stack_addon=0; stack_test=0; stack_game=0; addon_a=0; addon_b=0; addon_c=0; addon_d=0; addon_e=0; addon_f=0; addon_other=0; dm_export=0; dm_preview=0; dm_editor=0; dm_settings=0; dm_other=0; pc_panel=0; pc_updater=0; pc_viewfinder=0; pc_editor=0; bee_debug=0; cleanup_frame=0; ready_frame=0; null_disconnect=0; null_queue_free=0; null_set_visibility=0; invalid_call=0; invalid_access=0; null_value=0; assets=0; known_capture=0; resource_exit=0; template=0; resource_tools=0; other=0 }
-              $total = 0
-              try {
-                $outDir = Get-ChildItem -LiteralPath (Join-Path $source '.uf-tmp') -Directory -Filter 'windows-*' |
-                  Sort-Object LastWriteTime -Descending | Select-Object -First 1
-                if ($null -ne $outDir) {
-                  $logName = @{ import_bootstrap='import-bootstrap.log'; import_retry='import.log'; export='export.log'; startup='smoke.log' }[$failure]
-                  $log = Join-Path $outDir.FullName $logName
-                  $lines = @(Get-Content -LiteralPath $log -ErrorAction Stop)
-                  for ($i = 0; $i -lt $lines.Count; $i++) {
-                    $line = $lines[$i]
-                    if ($line -notmatch '^\s*(SCRIPT ERROR|ERROR|Parse Error):') { continue }
-                    $total++
-                    switch -Regex ($line) {
-                      'Capture not registered: ''beehave''\.' { $category.known_capture++; break }
-                      '[0-9]+ resources still in use at exit' { $category.resource_exit++; break }
-                      'GDExtension|dynamic library|DLL|entry point' { $category.extension++; break }
-                      '^\s*ERROR: Parse error: [0-9]+\s*$' { $category.editor_update_parse++; break }
-                      '^\s*ERROR: HTTP (?:Request|Result) error: [0-9]+\s*$' { $category.editor_update_http++; break }
-                      '^\s*Parse Error:|Error parsing' { $category.godot_parse++; break }
-                      'SCRIPT ERROR:|Parse Error|Failed to load script' {
-                        $category.scripts++
-                        if ($line -match 'Parse Error:') { $category.script_parse++ }
-                        elseif ($line -match 'Compile Error:') { $category.script_compile++ }
-                        elseif ($line -match 'Failed to load script') { $category.script_load++ }
-                        else {
-                          $category.script_runtime++
-                          if ($line -match 'Invalid call|Nonexistent function') { $category.invalid_call++ }
-                          if ($line -match 'Invalid access|Invalid assignment|Invalid get index') { $category.invalid_access++ }
-                          if ($line -match 'null instance|Nil|previously freed') {
-                            $category.null_value++
-                            if ($line -match "['""]disconnect['""]") { $category.null_disconnect++ }
-                            if ($line -match "['""]queue_free['""]") { $category.null_queue_free++ }
-                            if ($line -match "['""]set_visibility['""]") { $category.null_set_visibility++ }
-                          }
-                        }
-                        # Look only at the immediate private source frames. Never echo their contents.
-                        for ($k = $i; $k -le [Math]::Min($i + 7, $lines.Count - 1); $k++) {
-                          $frame = $lines[$k]
-                          if ($k -gt $i -and $frame -match '^\s*(SCRIPT ERROR|ERROR|Parse Error):') { break }
-                          if ($frame -match '\b_exit_tree\b') { $category.cleanup_frame++ }
-                          if ($frame -match '\b_ready\b') { $category.ready_frame++ }
-                          if ($frame -match '(?:res://)?addons[/\\]') {
-                            $category.stack_addon++
-                            switch -Regex ($frame) {
-                              'addons[/\\]plugin_updater[/\\]' { $category.addon_a++; break }
-                              'addons[/\\]beehave[/\\]' { 
-                                $category.addon_b++
-                                if ($frame -match '[/\\]debug[/\\]') { $category.bee_debug++ }
-                                break
-                              }
-                              'addons[/\\]dialogue_manager[/\\]' {
-                                $category.addon_c++
-                                switch -Regex ($frame) {
-                                  '[/\\]export_plugin\.gd' { $category.dm_export++; break }
-                                  '[/\\]preview_generator\.gd' { $category.dm_preview++; break }
-                                  '[/\\]plugin\.gd' { $category.dm_editor++; break }
-                                  '[/\\](?:settings|cache)\.gd' { $category.dm_settings++; break }
-                                  default { $category.dm_other++; break }
-                                }
-                                break
-                              }
-                              'addons[/\\]maaacks_' { $category.addon_d++; break }
-                              'addons[/\\]phantom_camera[/\\]' {
-                                $category.addon_e++
-                                switch -Regex ($frame) {
-                                  '[/\\]updater[/\\]' { $category.pc_updater++; break }
-                                  'viewfinder' { $category.pc_viewfinder++; break }
-                                  'scripts[/\\]panel[/\\]|[/\\]panel[/\\]' { $category.pc_panel++; break }
-                                  '[/\\]plugin\.gd' { $category.pc_editor++; break }
-                                }
-                                break
-                              }
-                              'addons[/\\]vortarisecs[/\\]' { $category.addon_f++; break }
-                              default { $category.addon_other++; break }
-                            }
-                          }
-                          elseif ($frame -match '(?:res://)?scripts[/\\]dev[/\\]') { $category.stack_test++ }
-                          elseif ($frame -match '(?:res://)?scripts[/\\]') { $category.stack_game++ }
-                        }
-                        break
-                      }
-                      'export template|missing template|template file' { $category.template++; break }
-                      'rcedit|resource tool|application icon|code sign|signtool' { $category.resource_tools++; break }
-                      'import|resource|file not found|unable to open' { $category.assets++; break }
-                      default { $category.other++; break }
-                    }
-                  }
-                }
-              } catch {
-                Write-Output 'UF_WINDOWS_DIAGNOSTIC log_unavailable'
-              }
-              Write-Output "UF_WINDOWS_DIAGNOSTIC stage=$failure total=$total extension=$($category.extension) scripts=$($category.scripts) editor_update_parse=$($category.editor_update_parse) editor_update_http=$($category.editor_update_http) godot_parse=$($category.godot_parse) script_parse=$($category.script_parse) script_compile=$($category.script_compile) script_load=$($category.script_load) script_runtime=$($category.script_runtime) stack_addon=$($category.stack_addon) stack_test=$($category.stack_test) stack_game=$($category.stack_game) addon_a=$($category.addon_a) addon_b=$($category.addon_b) addon_c=$($category.addon_c) addon_d=$($category.addon_d) addon_e=$($category.addon_e) addon_f=$($category.addon_f) addon_other=$($category.addon_other) dm_export=$($category.dm_export) dm_preview=$($category.dm_preview) dm_editor=$($category.dm_editor) dm_settings=$($category.dm_settings) dm_other=$($category.dm_other) pc_panel=$($category.pc_panel) pc_updater=$($category.pc_updater) pc_viewfinder=$($category.pc_viewfinder) pc_editor=$($category.pc_editor) bee_debug=$($category.bee_debug) cleanup_frame=$($category.cleanup_frame) ready_frame=$($category.ready_frame) null_disconnect=$($category.null_disconnect) null_queue_free=$($category.null_queue_free) null_set_visibility=$($category.null_set_visibility) invalid_call=$($category.invalid_call) invalid_access=$($category.invalid_access) null_value=$($category.null_value) assets=$($category.assets) known_capture=$($category.known_capture) resource_exit=$($category.resource_exit) template=$($category.template) resource_tools=$($category.resource_tools) other=$($category.other)"
-            }
-            throw 'UF_WINDOWS_RESULT export_and_verified_extracted_startup=failed'
-          }
-          Write-Output 'UF_WINDOWS_RESULT export_and_verified_extracted_startup=passed'
-      - name: Verify formal entry and cold reload in the extracted Windows EXE using Dummy audio
-        if: steps.request.outputs.profile == 'gameplay'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
-          $private = Join-Path $env:RUNNER_TEMP 'uf-extracted-play-private'
-          try {
-            New-Item -Path $private -ItemType Directory | Out-Null
-            $archives = @(Get-ChildItem (Join-Path $source '.uf-tmp') -Filter 'UnbrokenFrontier-windows-x64-9600add4c185.zip' -Recurse -File)
-            if ($archives.Count -ne 1) { throw 'archive missing or ambiguous' }
-            $extract = Join-Path $private 'game'
-            Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath $extract
-            $exe = Join-Path $extract 'UnbrokenFrontier.exe'
-            if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'exe missing' }
-          } catch { throw 'UF_PACKAGED_ENTRY setup_failed' }
-          $allowed = @('entry_project_boots_into_the_main_menu','entry_menu_starts_the_colony_world','entry_new_game_button_is_visible','entry_new_game_enters_the_colony_world','entry_colony_session_is_live','entry_world_has_colonists','entry_helper_parked_on_idle_identity','entry_world_starts_without_planks','entry_hud_is_present','entry_guide_uses_the_active_save_slot','entry_guide_dismissal_is_persisted_for_the_slot','entry_guide_is_hidden_after_dismissal','entry_build_button_visible','entry_architect_opened_by_click','entry_workshop_row_is_in_the_menu','entry_workshop_selected_by_key','entry_workshop_blueprint_placed','entry_architect_closed_by_key','entry_material_pile_seeded','entry_workshop_completed_by_real_work','entry_worker_hands_free_before_the_order','entry_output_crate_placed','entry_production_action_offered','entry_order_started_by_context_menu','entry_worker_fetched_log_for_the_order','entry_plank_produced_by_the_workshop','entry_plank_is_drawn_on_the_map','entry_production_visible_in_the_hud','entry_batch_stopped_with_spare_log','entry_plank_enters_existing_storage','entry_units_conserved','entry_exactly_one_plank','entry_save_commits_the_colony','entry_load_boots_into_the_main_menu','entry_load_menu_button_is_visible','entry_load_enters_the_colony_world','entry_load_autoloads_the_saved_slot','entry_load_hud_is_present','entry_load_guide_uses_the_restored_save_slot','entry_load_keeps_dismissed_guide_hidden','entry_load_restores_completed_workshop','entry_load_restores_wood_storage','entry_load_restores_produced_plank_in_storage','entry_load_restores_world_time')
-          foreach ($driver in @('dummy')) {
-            $env:APPDATA = (New-Item -Path (Join-Path $private "roaming-$driver") -ItemType Directory).FullName
-            $env:LOCALAPPDATA = (New-Item -Path (Join-Path $private "local-$driver") -ItemType Directory).FullName
-            $anyEngineError = $false
-            foreach ($name in 'entry-smoke','entry-load-smoke') {
-              try {
-                $log = Join-Path $private "$name.log"
-                $argsList = @('--windowed','--resolution','1280x720','--language','zh_CN','--rendering-method','gl_compatibility',
-                  '--fixed-fps','30','--quit-after','16000','--log-file',('"' + $log + '"'),'--',"--uf-$name","--uf-suite-id=$name")
-                if ($driver -ceq 'dummy') { $argsList = @('--audio-driver','Dummy') + $argsList }
-                $proc = Start-Process -FilePath $exe -ArgumentList $argsList -WorkingDirectory $extract -PassThru
-                if (!$proc.WaitForExit(360000)) { $proc.Kill($true); Write-Output "UF_PACKAGED_DIAG driver=$driver case=$name cause=timeout"; throw 'timeout' }
-                if (!(Test-Path -LiteralPath $log -PathType Leaf)) { Write-Output "UF_PACKAGED_DIAG driver=$driver case=$name cause=no_log exit=$($proc.ExitCode)"; throw 'log missing' }
-                $lines = @(Get-Content -LiteralPath $log)
-                foreach ($line in $lines) {
-                  if ($line -cmatch '^\[FAIL\] (entry_[a-z_]+)(?: |$)' -and $allowed -ccontains $Matches[1]) {
-                    Write-Output "UF_PACKAGED_DIAG driver=$driver case=$name first_failed=$($Matches[1])"
-                    break
-                  }
-                }
-                $marker = @($lines | Where-Object { $_ -cmatch '^\[UF_SUITE_RESULT\]' })
-                $bad = @($lines | Where-Object { $_ -cmatch '^(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" })
-                $pattern = "^\[UF_SUITE_RESULT\] suite=$name total=([1-9]\d*) passed=\1 failed=0 ok=true$"
-                $kind = if ($bad -cmatch '^SCRIPT ERROR:') { 'script' } elseif ($bad -cmatch '^Parse Error:') { 'parse' } elseif ($bad.Count -gt 0) { 'engine' } else { 'none' }
-                Write-Output "UF_PACKAGED_DIAG driver=$driver case=$name exit=$($proc.ExitCode) markers=$($marker.Count) errors=$($bad.Count) kind=$kind"
-                $markerPass = $marker.Count -eq 1 -and $marker[0] -cmatch $pattern
-                $checks = if ($markerPass) { [int]$Matches[1] } else { 0 }
-                $markerIndex = if ($marker.Count -eq 1) { [array]::IndexOf($lines,$marker[0]) } else { -1 }
-                $wasapi = @($lines | Where-Object { $_ -match 'audio_driver_wasapi\.cpp|init_output_device|WASAPI' }).Count
-                Write-Output "UF_AUDIO_AB driver=$driver case=$name wasapi_markers=$wasapi"
-                foreach ($e in $bad) {
-                  $class = switch -regex ($e) {
-                    'HTTP |TCP|SSL' { 'network'; break }
-                    'ObjectDB|RID|[Oo]rphan|still in use|[Ll]eak' { 'cleanup'; break }
-                    'WorldSave|[Ss]ave|user://' { 'save_or_profile'; break }
-                    'GDExtension|DLL|dynamic library' { 'extension'; break }
-                    'translation|locale' { 'translation'; break }
-                    'OpenGL|Vulkan|[Ww]indow|[Ss]creen' { 'display'; break }
-                    'Audio|WASAPI' { 'audio'; break }
-                    'Capture not registered|Beehave' { 'addon_capture'; break }
-                    'ERROR: Condition|Parameter .* is null' { 'engine_condition'; break }
-                    'Could not load|Cannot open|Failed loading|File not found|resource' { 'resource'; break }
-                    default { 'other' }
-                  }
-                  $phase = if ($markerIndex -lt 0) { 'unknown' } elseif ([array]::IndexOf($lines,$e) -lt $markerIndex) { 'before_marker' } else { 'after_marker' }
-                  Write-Output "UF_PACKAGED_ERROR_CATEGORY driver=$driver case=$name category=$class phase=$phase"
-                }
-                if ($proc.ExitCode -ne 0 -or !$markerPass) { throw 'invalid or failing result' }
-                if ($bad.Count -gt 0) { $anyEngineError = $true }
-              } catch { throw "UF_PACKAGED_ENTRY driver=$driver case=$name result=failed" }
-              Write-Output "UF_PACKAGED_ENTRY driver=$driver case=$name assertions=passed checks=$checks"
-            }
-            if ($driver -ceq 'default') { $defaultErrors = $anyEngineError } else { $dummyErrors = $anyEngineError }
-          }
-          if ($dummyErrors) { throw 'UF_AUDIO_AB dummy_gate=failed_due_to_engine_errors' }
-          Write-Output 'UF_PACKAGED_AUDIO default_driver=not_tested'
 
-
-      - name: Run versioned final Windows source checks with private logs
-        if: steps.request.outputs.profile == 'freeze-regression'
+      - name: Test one loose log through the native Windows workshop
         shell: pwsh
         env:
           EXPECTED_SHA: ${{ steps.request.outputs.sha }}
@@ -313,38 +80,27 @@ jobs:
             $source = Join-Path $env:GITHUB_WORKSPACE 'source'
             $sha = & git -C $source rev-parse HEAD 2>$null
             if ($LASTEXITCODE -ne 0 -or $sha -cne $env:EXPECTED_SHA) { throw 'source mismatch' }
-            Write-Output "UF_FREEZE_SOURCE sha=$sha"
-            $root = Join-Path $env:RUNNER_TEMP 'uf-freeze-private'
-            New-Item -ItemType Directory -Path $root | Out-Null
-            $expected = @{
-              Rules = @('import','builtin_items','module_catalog','official_mod_save')
-              All = @('import','health_state','underground_ledger','power_grid','power_grid_integration','progress_units','tech_catalog','industrial_survival','cargo','hud','hud_full','readability','farming','growing','cooking','dining','recovery','site_edges','site_queue','site_prepare','site_verify')
-            }
-            $allOK = $true
-            foreach ($suite in 'Rules','All') {
-              $dir = Join-Path $root $suite
-              $script = Join-Path $source 'tools/check-colony.ps1'
-              $argsList = @('-NoProfile','-NonInteractive','-File',('"' + $script + '"'),'-Godot',('"' + $env:UF_GODOT + '"'),'-Suite',$suite,'-OutputRoot',('"' + $dir + '"'))
-              $proc = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -ArgumentList $argsList -WorkingDirectory $source -RedirectStandardOutput (Join-Path $root "$suite.stdout") -RedirectStandardError (Join-Path $root "$suite.stderr") -PassThru
-              if (!$proc.WaitForExit(1000000)) { $proc.Kill($true); Write-Output "UF_FREEZE_SUITE suite=$suite result=timeout"; $allOK = $false; continue }
-              $summary = @(Get-ChildItem -LiteralPath $dir -Filter 'summary.json' -Recurse -File -ErrorAction SilentlyContinue)
-              if ($summary.Count -ne 1) { Write-Output "UF_FREEZE_SUITE suite=$suite result=missing_summary exit=$($proc.ExitCode)"; $allOK = $false; continue }
-              $data = Get-Content -LiteralPath $summary[0].FullName -Raw | ConvertFrom-Json
-              $ok = $proc.ExitCode -eq 0 -and $data.ok -eq $true -and $data.head -ceq $sha -and $data.suite -ceq $suite -and @($data.suites).Count -eq $expected[$suite].Count
-              foreach ($name in $expected[$suite]) {
-                $rows = @($data.suites | Where-Object { $_.name -ceq $name })
-                if ($rows.Count -ne 1) { Write-Output "UF_FREEZE_ROW suite=$suite case=$name result=not_run"; $ok = $false; continue }
-                $row = $rows[0]
-                $count = [int]$row.total
-                $pass = $row.ok -eq $true -and $row.exit -eq 0 -and !$row.timeout -and ($name -ceq 'import' -or $count -gt 0)
-                Write-Output "UF_FREEZE_ROW suite=$suite case=$name pass=$pass checks=$count exit=$([int]$row.exit)"
-                $ok = $ok -and $pass
-              }
-              Write-Output "UF_FREEZE_SUITE suite=$suite result=$ok"
-              $allOK = $allOK -and $ok
-            }
-            if (!$allOK) { throw 'source checks failed' }
-          } catch {
-            throw 'UF_FREEZE_SOURCE_WINDOWS result=failed'
-          }
-          Write-Output 'UF_FREEZE_SOURCE_WINDOWS result=passed'
+            Write-Output "UF_LOOSE_LOG_CI sha=$sha"
+            $project = Join-Path $source 'godot'
+            $profile = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ('uf-authored-cabinet-' + [guid]::NewGuid().ToString('N')))).FullName
+            $env:APPDATA = $profile
+            $env:UF_CI_ISOLATED_PROFILE = $profile
+            $env:LOCALAPPDATA = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ('uf-private-local-' + [guid]::NewGuid().ToString('N')))).FullName
+            & $env:UF_GODOT --headless --editor --path $project --import *> (Join-Path $profile 'cold.log')
+            if ($LASTEXITCODE -ne 0) { throw 'initial import failed' }
+            & $env:UF_GODOT --headless --editor --path $project --import *> (Join-Path $profile 'import.log')
+            if ($LASTEXITCODE -ne 0 -or (Select-String -LiteralPath (Join-Path $profile 'import.log') -Pattern '^(ERROR|SCRIPT ERROR|Parse Error):' -Quiet)) { throw 'final import failed' }
+            $argsList = @('--path',('"' + $project + '"'),'--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--audio-driver','Dummy','--script','res://scripts/dev/test_loose_log_to_storehouse_window.gd','--','--loose-log-to-storehouse')
+            $out = Join-Path $profile 'scenario.stdout'
+            $err = Join-Path $profile 'scenario.stderr'
+            $proc = Start-Process -FilePath $env:UF_GODOT -ArgumentList $argsList -WorkingDirectory $source -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+            if (!$proc.WaitForExit(360000)) { $proc.Kill($true); Write-Output 'UF_LOOSE_LOG_CI timeout=true'; throw 'timeout' }
+            $log = @(Get-Content -LiteralPath $out,$err)
+            $markers = @($log | Where-Object { $_ -cmatch '^UF_LOOSE_LOG_TO_STOREHOUSE passed=([0-4]) total=([0-4])$' })
+            $bad = @($log | Where-Object { $_ -cmatch '^(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" })
+            $disagree = @($log | Where-Object { $_ -ceq 'UF_LOOSE_LOG_TO_STOREHOUSE focused readiness disagrees with the available loose log' }).Count
+            Write-Output "UF_LOOSE_LOG_CI exit=$($proc.ExitCode) markers=$($markers.Count) errors=$($bad.Count) readiness_disagrees=$disagree"
+            if ($markers.Count -eq 1) { Write-Output $markers[0] }
+            if ($proc.ExitCode -ne 0 -or $markers.Count -ne 1 -or $markers[0] -cne 'UF_LOOSE_LOG_TO_STOREHOUSE passed=4 total=4' -or $bad.Count -ne 0) { throw 'failed' }
+          } catch { throw 'UF_LOOSE_LOG_CI result=failed' }
+          Write-Output 'UF_LOOSE_LOG_CI result=passed'
