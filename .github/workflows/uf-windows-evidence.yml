@@ -122,7 +122,9 @@ jobs:
               if (!$proc.WaitForExit(120000)) { $proc.Kill($true); Write-Output "UF_SLOT_CI lane=$lane timeout=true"; throw 'timeout' }
               $log = @(Get-Content -LiteralPath $out,$err)
               $got = @($log | Where-Object { $_ -cmatch '^UF_ARCHITECT_SLOT_BINDING passed=[0-4] total=4 stage=(?:profile|launch|initial|save|adopt|load|refused|complete)$' })
-              $fatal = @($log | Where-Object { $_ -cmatch '^(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" })
+              $expectedRefusal = '^ERROR: \[WorldSave:uf_architect_binding_missing\] load failed: save file missing: .+$'
+              $refused = @($log | Where-Object { $_ -cmatch $expectedRefusal }).Count
+              $fatal = @($log | Where-Object { $_ -cmatch '^(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch $expectedRefusal -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" })
               $classes = [ordered]@{
                 parse = '(?i)\bparse error\b'
                 invalid_call = '(?i)\binvalid call\b'
@@ -142,10 +144,10 @@ jobs:
                 }
               }
               foreach ($line in $got) { Write-Output "$lane $line" }
-              Write-Output "UF_SLOT_CI lane=$lane exit=$($proc.ExitCode) errors=$($fatal.Count)"
+              Write-Output "UF_SLOT_CI lane=$lane exit=$($proc.ExitCode) errors=$($fatal.Count) expected_refusal=$refused"
               $want = if ($lane -eq 'control') { 'UF_ARCHITECT_SLOT_BINDING passed=1 total=4 stage=adopt' } else { 'UF_ARCHITECT_SLOT_BINDING passed=4 total=4 stage=complete' }
               $exitCode = if ($lane -eq 'control') { 1 } else { 0 }
-              if ($got.Count -ne 1 -or $got[0] -cne $want -or $proc.ExitCode -ne $exitCode -or $fatal.Count -ne 0) { $failed += 1 }
+              if ($got.Count -ne 1 -or $got[0] -cne $want -or $proc.ExitCode -ne $exitCode -or $fatal.Count -ne 0 -or $refused -ne 1) { $failed += 1 }
             }
             if ($failed -ne 0) { throw 'wrong result' }
           } catch { throw 'UF_SLOT_CI result=failed' }
