@@ -110,6 +110,18 @@ jobs:
             $fatal = @(Errors $w).Count
             $mark = @($w.lines | Where-Object { $_ -cmatch '^UF_DRILL_ONE_LOAD passed=[0-9] total=9$' })
             $passes = if ($mark.Count -eq 1 -and $mark[0] -cmatch '^UF_DRILL_ONE_LOAD passed=([0-9]) total=9$') { [int]$Matches[1] } else { 0 }
+            if ($fatal -gt 0) {
+              $classes = @(
+                'script:' + @($w.lines | Where-Object { $_ -match '^SCRIPT ERROR:' }).Count
+                'save:' + @($w.lines | Where-Object { $_ -match '^ERROR: \[WorldSave:' }).Count
+                'colony:' + @($w.lines | Where-Object { $_ -match '^ERROR: \[WorldSave:.*colony_state|^ERROR: \[WorldSave:.*colony state' }).Count
+                'chunk:' + @($w.lines | Where-Object { $_ -match '^ERROR: \[WorldSave:.*chunk|^ERROR: \[WorldSave:.*terrain' }).Count
+                'actors:' + @($w.lines | Where-Object { $_ -match '^ERROR: \[WorldSave:.*actor|^ERROR: \[WorldSave:.*resident' }).Count
+                'work:' + @($w.lines | Where-Object { $_ -match '^ERROR: \[WorldSave:.*work_settings|^ERROR: \[WorldSave:.*work settings' }).Count
+                'output:' + @($w.lines | Where-Object { $_ -match '^SCRIPT ERROR:.*save_path|^SCRIPT ERROR:.*get_sha256|^SCRIPT ERROR:.*FileAccess' }).Count
+              )
+              Write-Output ('UF_DRILL_FATAL_CATEGORIES ' + ($classes -join ','))
+            }
             Write-Output "UF_DRILL_WRITE head=$exact passes=$passes exit=$($w.exit) timeout=$([int]$w.timeout) fatal=$fatal completion=$($mark.Count)"
             if ($w.timeout -or $w.exit -ne 0 -or $fatal -ne 0 -or $passes -ne 9) { throw 'Drill exhaustion writer failed' }
             $r = Run-Private $lane @('--path','godot','--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--audio-driver','Dummy','--script',$script,'--','--uf-drill-exhaustion-read')
