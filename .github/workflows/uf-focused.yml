@@ -23,7 +23,7 @@ jobs:
           import json, os
           from pathlib import Path
           obj=json.loads(Path('requests/uf-focused.json').read_text())
-          if obj != {'source_sha':'8f762311e217056a17355718ef86070d01ac7dcc','profile':'site-source'}:
+          if obj != {'source_sha':'3b6d3113f01e06a8fae490c01280fa1c43d5eaa8','profile':'site-source'}:
               raise SystemExit('invalid request')
           with open(os.environ['GITHUB_OUTPUT'],'a') as fd:
               print('sha='+obj['source_sha'],file=fd)
@@ -54,7 +54,7 @@ jobs:
           rel=Path('godot/scripts/dev/test_site_fetch_removed_source.gd')
           engine=str(Path(os.environ['RUNNER_TEMP'])/'uf-godot/Godot_v4.7.2-stable_linux.x86_64')
           failed=False
-          for lane,sha in [('source','8f762311e217056a17355718ef86070d01ac7dcc')]:
+          for lane,sha in [('source','3b6d3113f01e06a8fae490c01280fa1c43d5eaa8')]:
               assert subprocess.check_output(['git','-C',lane,'rev-parse','HEAD'],text=True).strip()==sha
               print(f'UF_SITE_CI lane={lane} source={sha}',flush=True)
               project=str((Path(lane)/'godot').resolve())
@@ -83,14 +83,14 @@ jobs:
                       failed=True
                       continue
                   rc,lines=run(['--script','res://scripts/dev/test_site_fetch_removed_source.gd','--','--uf-site-source-removal'],'site')
-                  rows=[l for l in lines if re.fullmatch(r'UF_SITE_SOURCE started=(?:true|false) nonempty_refused=(?:true|false) cleared=(?:true|false) other_kept=(?:true|false) loaded_kept=(?:true|false) ground_kept=(?:true|false)',l)]
+                  rows=[l for l in lines if re.fullmatch(r'UF_SITE_SOURCE started=(?:true|false) nonempty_refused=(?:true|false) cleared=(?:true|false) other_kept=(?:true|false) loaded_kept=(?:true|false) ground_kept=(?:true|false) named_kept=(?:true|false)',l)]
                   for row in rows: print(f'{lane} {row}',flush=True)
                   code_errors=[l for l in lines if l.startswith(('ERROR:', 'SCRIPT ERROR:', 'Parse Error:'))]
                   fixture_locations=[m.group(1) for l in lines for m in [re.search(r'test_site_fetch_removed_source\.gd:(\d{1,3})\b',l)] if m]
                   for loc in fixture_locations: print(f'UF_SITE_CI lane={lane} fixture_line={loc}',flush=True)
                   print(f'UF_SITE_CI lane={lane} exit={rc} errors={errors(lines)} parse={sum("Parse Error:" in l for l in code_errors)}',flush=True)
                   want='false' if lane=='control' else 'true'
-                  expected=f'UF_SITE_SOURCE started=true nonempty_refused=true cleared={want} other_kept=true loaded_kept=true ground_kept=true'
+                  expected=f'UF_SITE_SOURCE started=true nonempty_refused=true cleared={want} other_kept=true loaded_kept=true ground_kept=true named_kept=true'
                   if rc!=(1 if lane=='control' else 0) or errors(lines) or rows!=[expected]:
                       failed=True
           if failed: raise SystemExit('UF_SITE_CI result=failed')
