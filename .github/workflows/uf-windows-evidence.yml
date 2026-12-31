@@ -85,8 +85,8 @@ jobs:
             Write-Output "UF_STOCKPILE_PROBE source=$sha"
             $project = Join-Path $source 'godot'
             $dir = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ('uf-stockpile-output-' + [guid]::NewGuid().ToString('N')))).FullName
-            $env:APPDATA = $dir
-            $env:UF_CI_ISOLATED_PROFILE = $dir
+            $env:APPDATA = $dir.Replace('\','/')
+            $env:UF_CI_ISOLATED_PROFILE = $env:APPDATA
             & $env:UF_GODOT --headless --editor --path $project --import *> (Join-Path $dir 'cold.log')
             if ($LASTEXITCODE -ne 0) { throw 'initial import failed' }
             & $env:UF_GODOT --headless --editor --path $project --import *> (Join-Path $dir 'import.log')
