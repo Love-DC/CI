@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'gameplay') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '68479eca200485f4dc5d38ade29eae3b9c950e0f') {
+          if ($request.source_sha -cne '23e9219725fd1bc5b189cbb8644e3904ef9ff91a') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -104,6 +104,8 @@ jobs:
                 if ($line -match '^\[NATURAL_EMERGENCY_REFUSED\]') { $milestones.refused++ }
                 if ($line -match 'Colony list missing|Requested formal menu control missing|New Colony did not open') { $milestones.menu++ }
               }
+              $codes = @($result.lines | Where-Object { $_ -cmatch '^UF_NATURAL_START_GATE (speed_missing|speed_rejected|forage_off|shortage_timeout)$' })
+              if ($codes.Count -eq 1) { Write-Output $codes[0] }
               Write-Output "UF_EMERGENCY_NATIVE phase=$stage exit=$($result.exit) marker=$seen fatal=$fatal start=$($milestones.start) shortage=$($milestones.shortage) fed=$($milestones.fed) refused=$($milestones.refused) menu_failure=$($milestones.menu)"
               if ($result.exit -ne 0 -or $seen -ne 1 -or $fatal -ne 0) { throw 'gating failure' }
             }
@@ -160,7 +162,7 @@ jobs:
               $phases = @($r.lines | Where-Object { $_ -cmatch '^UF_FIRST_NIGHT_DIAG phase=[0-9]+ result=[a-z_]+' })
               $want = @(1..20 | ForEach-Object { "UF_FIRST_NIGHT_DIAG phase=$_ result=pass" })
               $match = $isCold -or (($phases -join '|') -ceq ($want -join '|'))
-              Write-Output "UF_FIRST_NIGHT_GATE head=68479eca200485f4dc5d38ade29eae3b9c950e0f phase=$stage exit=$($r.exit) timeout=$($r.timed_out) markers=$marks milestones=$($phases.Count) fatal=$fatal"
+              Write-Output "UF_FIRST_NIGHT_GATE head=23e9219725fd1bc5b189cbb8644e3904ef9ff91a phase=$stage exit=$($r.exit) timeout=$($r.timed_out) markers=$marks milestones=$($phases.Count) fatal=$fatal"
               if ($r.exit -ne 0 -or $r.timed_out -ne 0 -or $fatal -ne 0 -or $marks -ne 1 -or !$match) { throw 'first-night evidence failed' }
             }
           } catch { throw "UF_EMERGENCY_NATIVE failed_stage=$stage" } finally {
