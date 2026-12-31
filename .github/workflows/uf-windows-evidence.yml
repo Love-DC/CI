@@ -22,10 +22,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
-          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'wildlife-danger') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
+          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'guide-keyboard') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '979a1a0957650700a80cd3c52119804a4a85b5ae') {
+          if ($request.source_sha -cne 'a4c52b04a4ef894fff2494925076608f334c7bcf') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -75,18 +75,13 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
           $exact = (git -C $source rev-parse HEAD | Out-String).Trim()
-          if ($LASTEXITCODE -ne 0 -or $exact -cne '979a1a0957650700a80cd3c52119804a4a85b5ae') { throw 'wrong source' }
+          if ($LASTEXITCODE -ne 0 -or $exact -cne 'a4c52b04a4ef894fff2494925076608f334c7bcf') { throw 'wrong source' }
           $temp = Join-Path $env:RUNNER_TEMP 'uf-history-private'
           function Run-Private([string]$lane,[string[]]$flags) {
             $dir = New-Item -ItemType Directory -Path (Join-Path $temp $lane) -Force
             $env:APPDATA = $dir.FullName
             $env:LOCALAPPDATA = $dir.FullName
             $env:UF_CI_ISOLATED_PROFILE = $dir.FullName
-            if ($lane -cmatch '^uf-fauna-inspection-(danger)$') {
-              $addons = Join-Path $dir.FullName 'Godot/app_userdata/Unbroken Frontier/mods'
-              New-Item -ItemType Directory -Path $addons -Force | Out-Null
-              Copy-Item -LiteralPath (Join-Path $source 'docs/creators/animals/garden.orchard_grazer.json') -Destination (Join-Path $addons 'garden.orchard_grazer.json') -ErrorAction Stop
-            }
             $out = Join-Path $dir.FullName 'stdout.txt'
             $err = Join-Path $dir.FullName 'stderr.txt'
             $p = Start-Process -FilePath $env:UF_GODOT -ArgumentList $flags -WorkingDirectory $source -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
@@ -110,39 +105,20 @@ jobs:
             Write-Output "UF_EVIDENCE_IMPORT exit=$($import.exit) fatal=$($errors.Count)"
             if ($import.timeout -or $import.exit -ne 0 -or $errors.Count -ne 0) { throw 'import failed' }
             $bad = 0
-            foreach ($lane in @('danger')) {
-              $valid = $false
-              try {
-                if ($lane -ceq 'projection') {
-                  $r = Run-Private 'uf-fauna-projection' @('--path','godot','--headless','--audio-driver','Dummy','--script','res://scripts/dev/test_fauna_live_projection.gd')
-                  $expected = 'FAUNA_PROJECTION checks=15 failures=0'
-                  $prefix = '^FAUNA_PROJECTION '
-                } else {
-                  $phase = 'wildlife-danger'
-                  $r = Run-Private "uf-fauna-inspection-$lane" @('--path','godot','--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--audio-driver','Dummy','--script','res://scripts/dev/test_fauna_inspection_window.gd','--',"--uf-$phase-only")
-                  $expected = 'UF_FAUNA_INSPECTION passed=5 total=5'
-                  $prefix = '^UF_FAUNA_INSPECTION '
-                }
-                $fatal = @(Errors $r).Count
-                $markers = @($r.lines | Where-Object { $_ -cmatch $prefix })
-                $valid = !$r.timeout -and $r.exit -eq 0 -and $fatal -eq 0 -and $markers.Count -eq 1 -and $markers[0] -ceq $expected
-                $passedGates = @($r.lines | Where-Object { $_ -cmatch '^FAUNA_INSPECTION PASS gate=[1-5]$' })
-                if (($passedGates -join ',') -cne 'FAUNA_INSPECTION PASS gate=1,FAUNA_INSPECTION PASS gate=2,FAUNA_INSPECTION PASS gate=3,FAUNA_INSPECTION PASS gate=4,FAUNA_INSPECTION PASS gate=5') { $valid = $false }
-                if ($markers.Count -eq 1 -and $markers[0] -cmatch '^UF_FAUNA_INSPECTION passed=([0-9]+) total=([0-9]+)$') {
-                  $passed = [int]$Matches[1]
-                  $total = [int]$Matches[2]
-                  $first = 0
-                  foreach ($line in $r.lines) {
-                    if ($line -cmatch '^FAUNA_INSPECTION FAIL gate=([1-9][0-9]?)$') { $first = [int]$Matches[1]; break }
-                  }
-                  Write-Output "UF_FAUNA_DIAG lane=$lane passed=$passed total=$total first_assertion_failure=$first"
-                }
-                Write-Output "UF_FAUNA_EVIDENCE lane=$lane exit=$($r.exit) timeout=$([int]$r.timeout) fatal=$fatal markers=$($markers.Count) full=$([int]$valid)"
-              } catch { Write-Output "UF_FAUNA_EVIDENCE_EXCEPTION lane=$lane" }
+            foreach ($mode in @('enter','keypad')) {
+              $lane = "uf-first-meal-guide-$mode-$([guid]::NewGuid().ToString('N'))"
+              $r = Run-Private $lane @('--path','godot','--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--audio-driver','Dummy','--script','res://scripts/dev/test_architect_guide_confirm.gd','--',$mode)
+              $fatal = @(Errors $r).Count
+              $passes = @($r.lines | Where-Object { $_ -cmatch '^UF_FIRST_MEAL_GUIDE PASS ' }).Count
+              $fails = @($r.lines | Where-Object { $_ -cmatch '^UF_FIRST_MEAL_GUIDE FAIL ' }).Count
+              $markers = @($r.lines | Where-Object { $_ -cmatch '^UF_FIRST_MEAL_GUIDE [0-9]+/[0-9]+ ' })
+              $first = @($r.lines | Where-Object { $_ -cmatch "^GUIDE_CONFIRM mode=$mode architect=placing guide=true seen=false " }).Count
+              $valid = !$r.timeout -and $r.exit -eq 0 -and $fatal -eq 0 -and $fails -eq 0 -and $passes -eq 7 -and $markers.Count -eq 1 -and $markers[0] -ceq 'UF_FIRST_MEAL_GUIDE 7/7 viewport=(900, 600)' -and $first -eq 1
+              Write-Output "UF_GUIDE_EVIDENCE mode=$mode exit=$($r.exit) timeout=$([int]$r.timeout) fatal=$fatal passed=$passes failed=$fails first_confirmation=$first full=$([int]$valid)"
               if (!$valid) { $bad++ }
             }
-            Write-Output "UF_FAUNA_GATE head=$exact failures=$bad"
-            if ($bad -ne 0) { throw 'Fauna projection evidence failed.' }
+            Write-Output "UF_GUIDE_GATE head=$exact failures=$bad"
+            if ($bad -ne 0) { throw 'Native guide keyboard evidence failed.' }
           } finally {
             if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
           }
