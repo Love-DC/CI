@@ -22,10 +22,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
-          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('full-storage-note')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
+          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('survival-long-step')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '7ce431a365df8dd4a8b89bf124b913bba0d1cd80') {
+          if ($request.source_sha -cne '82826b5956214e775fcac4ebf78851ad3b94153a') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -43,7 +43,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: aea0506636fff5dec2515f87a8571b9d8a19714f
+          ref: 0dc945d07ad9f2b7e0586e3c231383c4d12e4127
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: baseline
           fetch-depth: 1
@@ -82,27 +82,28 @@ jobs:
 
 
 
-      - name: Verify eligible full storage and incompatible cargo feedback
+      - name: Validate survival chronology plus ordinary health
         shell: pwsh
         env:
-          BASELINE_SHA: aea0506636fff5dec2515f87a8571b9d8a19714f
+          BASELINE_SHA: 0dc945d07ad9f2b7e0586e3c231383c4d12e4127
           EXPECTED_SHA: ${{ steps.request.outputs.sha }}
         run: |
           $ErrorActionPreference = 'Stop'
           try {
             $temp = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ('uf-storage-note-' + [guid]::NewGuid().ToString('N')))).FullName
             $cases = @(
-              @{name='before'; work='baseline'; sha=$env:BASELINE_SHA; exit=1; marker='UF_MANUAL_INGOT_FULL_FEEDBACK passed=6 total=7'},
-              @{name='after'; work='source'; sha=$env:EXPECTED_SHA; exit=0; marker='UF_MANUAL_INGOT_FULL_FEEDBACK passed=7 total=7'}
+              @{name='before'; work='baseline'; sha=$env:BASELINE_SHA; exit=1; script='test_survival_health_long_step.gd'; marker='UF_SURVIVAL_LONG_STEP passed=1 total=3'},
+              @{name='after'; work='source'; sha=$env:EXPECTED_SHA; exit=0; script='test_survival_health_long_step.gd'; marker='UF_SURVIVAL_LONG_STEP passed=3 total=3'},
+              @{name='health'; work='source'; sha=$env:EXPECTED_SHA; exit=0; script='test_health_state.gd'; marker='[HEALTH_STATE_RESULT] total=33 failed=0 ok=true'}
             )
             $ok = $true
             foreach ($case in $cases) {
               $source = Join-Path $env:GITHUB_WORKSPACE $case.work
               $sha = & git -C $source rev-parse HEAD 2>$null
               if ($LASTEXITCODE -ne 0 -or $sha -cne $case.sha) { throw 'source mismatch' }
-              Write-Output "UF_STORAGE_NOTE_CI mode=$($case.name) source=$sha"
+              Write-Output "UF_LONG_HEALTH_CI mode=$($case.name) source=$sha"
               $project = Join-Path $source 'godot'
-              $dir = (New-Item -ItemType Directory -Path (Join-Path $temp ('uf-manual-ingot-intake-' + [guid]::NewGuid().ToString('N')))).FullName
+              $dir = (New-Item -ItemType Directory -Path (Join-Path $temp ('uf-long-health-' + [guid]::NewGuid().ToString('N')))).FullName
               $env:APPDATA = $dir.Replace('\','/')
               $env:UF_CI_ISOLATED_PROFILE = $env:APPDATA
               & $env:UF_GODOT --headless --editor --path $project --import *> (Join-Path $dir 'cold.log')
@@ -111,19 +112,24 @@ jobs:
               if ($LASTEXITCODE -ne 0 -or (Select-String -LiteralPath (Join-Path $dir 'import.log') -Pattern '^(ERROR|SCRIPT ERROR|Parse Error):' -Quiet)) { throw 'final import failed' }
               $out = Join-Path $dir 'out.log'
               $err = Join-Path $dir 'err.log'
-              $argsList = @('--windowed','--rendering-method','gl_compatibility','--audio-driver','Dummy','--resolution','900x600','--path',('"' + $project + '"'),'--quit-after','4000','--script','res://scripts/dev/test_manual_ingot_intake_window.gd','--','--uf-manual-ingot-full-feedback')
+              $argsList = @('--headless','--audio-driver','Dummy','--path',('"' + $project + '"'),'--quit-after','2500','--script',('res://scripts/world/' + $case.script))
               $proc = Start-Process -FilePath $env:UF_GODOT -ArgumentList $argsList -WorkingDirectory $source -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
-              if (!$proc.WaitForExit(180000)) { $proc.Kill($true); Write-Output "UF_STORAGE_NOTE_CI mode=$($case.name) timeout=true"; $ok = $false; continue }
+              if (!$proc.WaitForExit(180000)) { $proc.Kill($true); Write-Output "UF_LONG_HEALTH_CI mode=$($case.name) timeout=true"; $ok = $false; continue }
               $log = @(Get-Content -LiteralPath $out,$err)
-              $result = @($log | Where-Object { $_ -cmatch '^UF_MANUAL_INGOT_FULL_FEEDBACK passed=\d{1,2} total=\d{1,2}$' })
-              $fail = @($log | Where-Object { $_ -cmatch '^MANUAL_INGOT_INTAKE FAIL ' })
-              $wantedFail = @($fail | Where-Object { $_ -ceq 'MANUAL_INGOT_INTAKE FAIL real right click explains the full destination; no intake and no change to cargo' }).Count
+              $result = @($log | Where-Object { $_ -cmatch '^(?:UF_SURVIVAL_LONG_STEP passed=\d{1,2} total=3|\[HEALTH_STATE_RESULT\] total=\d{1,2} failed=\d{1,2} ok=(?:true|false))$' })
+              $details = @($log | Where-Object { $_ -cmatch '^UF_SURVIVAL_LONG_STEP_CASE name=(?:split_parity|cap_before_damage|legitimate_death) ok=(?:true|false)$' })
               $bad = @($log | Where-Object { $_ -cmatch '^(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" })
-              foreach ($line in $result) { Write-Output "$($case.name) $line" }
-              Write-Output "UF_STORAGE_NOTE_CI mode=$($case.name) fail=$($fail.Count) missing_full_note=$wantedFail exit=$($proc.ExitCode) errors=$($bad.Count)"
-              $expectedFails = [int]($case.name -eq 'before')
-              $ok = $ok -and $proc.ExitCode -eq $case.exit -and $bad.Count -eq 0 -and $result.Count -eq 1 -and $result[0] -ceq $case.marker -and $fail.Count -eq $expectedFails -and $wantedFail -eq $expectedFails
+              foreach ($line in ($result + $details)) { Write-Output "$($case.name) $line" }
+              Write-Output "UF_LONG_HEALTH_CI mode=$($case.name) exit=$($proc.ExitCode) errors=$($bad.Count) details=$($details.Count)"
+              $seen = $true
+              if ($case.name -ne 'health') {
+                $normal = ($case.name -eq 'after').ToString().ToLowerInvariant()
+                $expected = @("UF_SURVIVAL_LONG_STEP_CASE name=split_parity ok=$normal","UF_SURVIVAL_LONG_STEP_CASE name=cap_before_damage ok=$normal",'UF_SURVIVAL_LONG_STEP_CASE name=legitimate_death ok=true')
+                $seen = $details.Count -eq 3
+                foreach ($line in $expected) { if (@($details | Where-Object { $_ -ceq $line }).Count -ne 1) { $seen = $false } }
+              }
+              $ok = $ok -and $proc.ExitCode -eq $case.exit -and $bad.Count -eq 0 -and $result.Count -eq 1 -and $result[0] -ceq $case.marker -and $seen
             }
             if (!$ok) { throw 'failed' }
-          } catch { throw 'UF_STORAGE_NOTE_CI result=failed' }
-          Write-Output 'UF_STORAGE_NOTE_CI result=passed'
+          } catch { throw 'UF_LONG_HEALTH_CI result=failed' }
+          Write-Output 'UF_LONG_HEALTH_CI result=passed'
