@@ -23,7 +23,7 @@ jobs:
           import json, os
           from pathlib import Path
           obj=json.loads(Path('requests/uf-focused.json').read_text())
-          if obj != {'source_sha':'3b6d3113f01e06a8fae490c01280fa1c43d5eaa8','profile':'site-source'}:
+          if obj != {'source_sha':'ca6823e2879174a96a911beed616c9806e791ea3','profile':'site-source'}:
               raise SystemExit('invalid request')
           with open(os.environ['GITHUB_OUTPUT'],'a') as fd:
               print('sha='+obj['source_sha'],file=fd)
@@ -54,7 +54,7 @@ jobs:
           rel=Path('godot/scripts/dev/test_site_fetch_removed_source.gd')
           engine=str(Path(os.environ['RUNNER_TEMP'])/'uf-godot/Godot_v4.7.2-stable_linux.x86_64')
           failed=False
-          for lane,sha in [('source','3b6d3113f01e06a8fae490c01280fa1c43d5eaa8')]:
+          for lane,sha in [('source','ca6823e2879174a96a911beed616c9806e791ea3')]:
               assert subprocess.check_output(['git','-C',lane,'rev-parse','HEAD'],text=True).strip()==sha
               print(f'UF_SITE_CI lane={lane} source={sha}',flush=True)
               project=str((Path(lane)/'godot').resolve())
