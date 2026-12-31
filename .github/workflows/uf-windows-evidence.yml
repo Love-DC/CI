@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('manual-commitment')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '6ed019c80d2790e8a96116ce6b20ec3512d63af6') {
+          if ($request.source_sha -cne 'a6cd787451c73da149ad46ee23f39d1f86e212db') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -109,6 +109,24 @@ jobs:
               Write-Output "UF_OUTFIT_CI stock=$stock exit=$($proc.ExitCode) markers=$($markers.Count) errors=$($bad.Count)"
               $open = [int]($stock -eq 30)
               $ok = $ok -and $proc.ExitCode -eq 0 -and $bad.Count -eq 0 -and $markers.Count -eq 1 -and $markers[0] -ceq "UF_MANUAL_COMMITMENT stock=$stock committed=24 opened=$open ok=true"
+            }
+            foreach ($mode in 'supply','logistics') {
+              $profile = (New-Item -ItemType Directory -Path (Join-Path $dir ('uf-gear-' + [guid]::NewGuid().ToString('N')))).FullName
+              $env:APPDATA = $profile.Replace('\','/')
+              $env:UF_CI_ISOLATED_PROFILE = $env:APPDATA
+              $out = Join-Path $profile 'out.log'
+              $err = Join-Path $profile 'err.log'
+              $argsList = @('--headless','--fixed-fps','30','--path',('"' + $project + '"'),'--quit-after','16000','--script','res://scripts/dev/test_gear_logistics.gd')
+              if ($mode -eq 'supply') { $argsList += @('--','--supply-test') }
+              $proc = Start-Process -FilePath $env:UF_GODOT -ArgumentList $argsList -WorkingDirectory $source -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+              if (!$proc.WaitForExit(360000)) { $proc.Kill($true); Write-Output "UF_GEAR_CI mode=$mode timeout=true"; $ok = $false; continue }
+              $log = @(Get-Content -LiteralPath $out,$err)
+              $wanted = if ($mode -eq 'supply') { @('OUTFIT SUPPLY PRODUCTION PASS') } else { @('GEAR PRODUCTION AND HAUL PASS','GEAR CROSS LOCKER AND COMBAT PASS','GEAR LOGISTICS PASS') }
+              $good = 0
+              foreach ($marker in $wanted) { if (@($log | Where-Object { $_ -ceq $marker }).Count -eq 1) { $good++ } }
+              $bad = @($log | Where-Object { $_ -cmatch '^(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" })
+              Write-Output "UF_GEAR_CI mode=$mode markers=$good expected=$(@($wanted).Count) exit=$($proc.ExitCode) errors=$($bad.Count)"
+              $ok = $ok -and $proc.ExitCode -eq 0 -and $bad.Count -eq 0 -and $good -eq @($wanted).Count
             }
             if (!$ok) { throw 'failed' }
           } catch { throw 'UF_OUTFIT_CI result=failed' }
