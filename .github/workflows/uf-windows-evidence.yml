@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'post-night-storage') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '06815b4a09dd35e854a7087bf35efe440a968adc') {
+          if ($request.source_sha -cne '1509678bc61501b7589a93aea3e1188854a7f99c') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -140,6 +140,8 @@ jobs:
                 default { $last }
               }
             }
+            $blocks = @($result.lines | Where-Object { $_ -cmatch '^UF_POST_COOK_BLOCK stage=(scout_arrival|architect_entry|scout_order selected=(true|false) able=(true|false) nav=(ok|data_unavailable|target_blocked|invalid_start|no_path|budget_exhausted|unreachable|other))$' })
+            if ($blocks.Count -eq 1) { Write-Output $blocks[0] }
             Write-Output "UF_POST_EMERGENCY_DIAG timeout=$($result.timed_out) last=$last passed=$checksPassed failed=$checksFailed progress=$progress"
             Write-Output "UF_POST_EMERGENCY_NATIVE exit=$($result.exit) marker=$($markers.Count) fatal=$fatal"
             if ($markers.Count -eq 1) { Write-Output $markers[0] }
@@ -175,7 +177,7 @@ jobs:
               $numbers = if ($isPost) { (1..4) + @(21) + (5..13) + (22..24) } else { 1..20 }
               $want = @($numbers | ForEach-Object { "UF_FIRST_NIGHT_DIAG phase=$_ result=pass" })
               $match = $isCold -or (($phases -join '|') -ceq ($want -join '|'))
-              Write-Output "UF_FIRST_NIGHT_GATE head=06815b4a09dd35e854a7087bf35efe440a968adc phase=$stage exit=$($r.exit) timeout=$($r.timed_out) markers=$marks milestones=$($phases.Count) fatal=$fatal"
+              Write-Output "UF_FIRST_NIGHT_GATE head=1509678bc61501b7589a93aea3e1188854a7f99c phase=$stage exit=$($r.exit) timeout=$($r.timed_out) markers=$marks milestones=$($phases.Count) fatal=$fatal"
               if ($r.exit -ne 0 -or $r.timed_out -ne 0 -or $fatal -ne 0 -or $marks -ne 1 -or !$match) { throw 'first-night evidence failed' }
             }
           } catch { throw "UF_EMERGENCY_NATIVE failed_stage=$stage" } finally {
