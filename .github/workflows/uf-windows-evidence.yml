@@ -22,10 +22,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
-          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'production-operator-death') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
+          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'resident-needs') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '07cebd1effe7a3c0e490d30c2199d4af7de4409d') {
+          if ($request.source_sha -cne '6cff2f31b823ca46cc3bb37f6062c50f27ccb00d') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -75,17 +75,18 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
           $exact = (git -C $source rev-parse HEAD | Out-String).Trim()
-          if ($LASTEXITCODE -ne 0 -or $exact -cne '07cebd1effe7a3c0e490d30c2199d4af7de4409d') { throw 'wrong source' }
+          if ($LASTEXITCODE -ne 0 -or $exact -cne '6cff2f31b823ca46cc3bb37f6062c50f27ccb00d') { throw 'wrong source' }
           $temp = Join-Path $env:RUNNER_TEMP 'uf-history-private'
           function Run-Private([string]$lane,[string[]]$flags) {
             $dir = New-Item -ItemType Directory -Path (Join-Path $temp $lane) -Force
             $env:APPDATA = $dir.FullName
             $env:LOCALAPPDATA = $dir.FullName
             $env:UF_CI_ISOLATED_PROFILE = $dir.FullName
+            $env:UF_CI_REST_FORAGE_PROFILE = $dir.FullName
             $out = Join-Path $dir.FullName 'stdout.txt'
             $err = Join-Path $dir.FullName 'stderr.txt'
             $p = Start-Process -FilePath $env:UF_GODOT -ArgumentList $flags -WorkingDirectory $source -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
-            $timeout = !$p.WaitForExit(360000)
+            $timeout = !$p.WaitForExit(820000)
             if ($timeout) { $p.Kill($true); $p.WaitForExit() }
             $p.WaitForExit()
             return @{ exit=$p.ExitCode; timeout=$timeout; lines=@((Get-Content -LiteralPath $out) + (Get-Content -LiteralPath $err)) }
@@ -104,16 +105,17 @@ jobs:
             }
             Write-Output "UF_EVIDENCE_IMPORT exit=$($import.exit) fatal=$($errors.Count)"
             if ($import.timeout -or $import.exit -ne 0 -or $errors.Count -ne 0) { throw 'import failed' }
-            foreach ($mode in @('source-removed','operator-death')) {
-              $flags = @('--path','godot','--headless','--audio-driver','Dummy','--script','res://scripts/dev/test_destroyed_production_source.gd')
-              if ($mode -ceq 'operator-death') { $flags += @('--','--uf-production-fetch-operator-death') }
-              $r = Run-Private "uf-destroyed-production-source-$mode" $flags
-              $fatal = @(Errors $r).Count
-              $mark = @($r.lines | Where-Object { $_ -cmatch '^UF_DESTROYED_PRODUCTION_SOURCE passed=[0-4] total=4$' })
-              $passes = if ($mark.Count -eq 1 -and $mark[0] -cmatch '^UF_DESTROYED_PRODUCTION_SOURCE passed=([0-4]) total=4$') { [int]$Matches[1] } else { 0 }
-              Write-Output "UF_PROD_RELEASE head=$exact mode=$mode passes=$passes exit=$($r.exit) timeout=$([int]$r.timeout) fatal=$fatal"
-              if ($r.timeout -or $r.exit -ne 0 -or $fatal -ne 0 -or $passes -ne 4) { throw 'Production release gate failed' }
+            $flags = @('--path','godot','--windowed','--resolution','1280x720','--audio-driver','Dummy','--rendering-method','gl_compatibility','--max-fps','60','--script','res://scripts/dev/test_resident_needs_resume.gd')
+            $r = Run-Private ('uf-ci-rest-forage-' + [guid]::NewGuid().ToString('N')) $flags
+            $fatal = @(Errors $r).Count
+            $mark = @($r.lines | Where-Object { $_ -cmatch '^UF_RESIDENT_NEEDS_RESUME [0-9]{1,2}/[0-9]{1,2}$' })
+            $result = if ($mark.Count -eq 1 -and $mark[0] -cmatch '^UF_RESIDENT_NEEDS_RESUME ([0-9]{1,2}/[0-9]{1,2})$') { $Matches[1] } else { 'missing' }
+            $stages = [ordered]@{ scouting='^FAIL (natural approach|scout actually reaches|natural trees designated)'; eat='^FAIL resident independently fetches'; sleep='^FAIL resident automatically sleeps'; wake='^FAIL automatic sleep restores'; resume='^FAIL resident autonomously resumes'; claim='^FAIL resident does not retain' }
+            foreach ($entry in $stages.GetEnumerator()) {
+              if ($r.lines -cmatch $entry.Value) { Write-Output "UF_WINDOWS_NEEDS failed_group=$($entry.Key)" }
             }
+            Write-Output "UF_WINDOWS_NEEDS head=$exact result=$result exit=$($r.exit) timeout=$([int]$r.timeout) fatal=$fatal"
+            if ($r.timeout -or $r.exit -ne 0 -or $fatal -ne 0 -or $result -cne '22/22') { throw 'Resident needs gate failed' }
           } finally {
             if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
           }
