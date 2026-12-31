@@ -22,10 +22,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
-          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('reserved-output')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
+          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cnotin @('full-storage-note')) -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '34d3ddfe4a64ce9ee86facdc4c85a2288f16e42a') {
+          if ($request.source_sha -cne '7ce431a365df8dd4a8b89bf124b913bba0d1cd80') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -43,7 +43,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: e28b82a95471bb656e1a46f974f94cbe98e33459
+          ref: aea0506636fff5dec2515f87a8571b9d8a19714f
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: baseline
           fetch-depth: 1
@@ -82,56 +82,48 @@ jobs:
 
 
 
-      - name: Validate occupied output group and existing workshop capacity
+      - name: Verify eligible full storage and incompatible cargo feedback
         shell: pwsh
         env:
-          BASELINE_SHA: e28b82a95471bb656e1a46f974f94cbe98e33459
+          BASELINE_SHA: aea0506636fff5dec2515f87a8571b9d8a19714f
           EXPECTED_SHA: ${{ steps.request.outputs.sha }}
         run: |
           $ErrorActionPreference = 'Stop'
           try {
-            $temp = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ('uf-output-test-' + [guid]::NewGuid().ToString('N')))).FullName
+            $temp = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ('uf-storage-note-' + [guid]::NewGuid().ToString('N')))).FullName
             $cases = @(
-              @{name='before'; work='baseline'; sha=$env:BASELINE_SHA; exit=1; mode='reserved_production_output'; suite='uf_reserved_production_output'; passed=6; total=7; failed=1; okay='false'},
-              @{name='after'; work='source'; sha=$env:EXPECTED_SHA; exit=0; mode='reserved_production_output'; suite='uf_reserved_production_output'; passed=9; total=9; failed=0; okay='true'},
-              @{name='capacity'; work='source'; sha=$env:EXPECTED_SHA; exit=0; mode='stockpile_output'; suite='uf_stockpile_output'; passed=8; total=8; failed=0; okay='true'}
+              @{name='before'; work='baseline'; sha=$env:BASELINE_SHA; exit=1; marker='UF_MANUAL_INGOT_FULL_FEEDBACK passed=6 total=7'},
+              @{name='after'; work='source'; sha=$env:EXPECTED_SHA; exit=0; marker='UF_MANUAL_INGOT_FULL_FEEDBACK passed=7 total=7'}
             )
             $ok = $true
-            $imported = @{}
             foreach ($case in $cases) {
               $source = Join-Path $env:GITHUB_WORKSPACE $case.work
               $sha = & git -C $source rev-parse HEAD 2>$null
               if ($LASTEXITCODE -ne 0 -or $sha -cne $case.sha) { throw 'source mismatch' }
-              Write-Output "UF_OUTPUT_CI mode=$($case.name) source=$sha"
+              Write-Output "UF_STORAGE_NOTE_CI mode=$($case.name) source=$sha"
               $project = Join-Path $source 'godot'
-              $dir = (New-Item -ItemType Directory -Path (Join-Path $temp ('uf-stockpile-output-' + [guid]::NewGuid().ToString('N')))).FullName
+              $dir = (New-Item -ItemType Directory -Path (Join-Path $temp ('uf-manual-ingot-intake-' + [guid]::NewGuid().ToString('N')))).FullName
               $env:APPDATA = $dir.Replace('\','/')
               $env:UF_CI_ISOLATED_PROFILE = $env:APPDATA
-              if (!$imported.ContainsKey($case.work)) {
-                & $env:UF_GODOT --headless --editor --path $project --import *> (Join-Path $dir 'cold.log')
-                if ($LASTEXITCODE -ne 0) { throw 'initial import failed' }
-                & $env:UF_GODOT --headless --editor --path $project --import *> (Join-Path $dir 'import.log')
-                if ($LASTEXITCODE -ne 0 -or (Select-String -LiteralPath (Join-Path $dir 'import.log') -Pattern '^(ERROR|SCRIPT ERROR|Parse Error):' -Quiet)) { throw 'final import failed' }
-                $imported[$case.work] = $true
-              }
+              & $env:UF_GODOT --headless --editor --path $project --import *> (Join-Path $dir 'cold.log')
+              if ($LASTEXITCODE -ne 0) { throw 'initial import failed' }
+              & $env:UF_GODOT --headless --editor --path $project --import *> (Join-Path $dir 'import.log')
+              if ($LASTEXITCODE -ne 0 -or (Select-String -LiteralPath (Join-Path $dir 'import.log') -Pattern '^(ERROR|SCRIPT ERROR|Parse Error):' -Quiet)) { throw 'final import failed' }
               $out = Join-Path $dir 'out.log'
               $err = Join-Path $dir 'err.log'
-              $argsList = @('--headless','--fixed-fps','30','--path',('"' + $project + '"'),'--quit-after','16000','res://scenes/dev/production_test.tscn','--',"--uf-production-mode=$($case.mode)","--uf-suite-id=$($case.suite)")
+              $argsList = @('--windowed','--rendering-method','gl_compatibility','--audio-driver','Dummy','--resolution','900x600','--path',('"' + $project + '"'),'--quit-after','4000','--script','res://scripts/dev/test_manual_ingot_intake_window.gd','--','--uf-manual-ingot-full-feedback')
               $proc = Start-Process -FilePath $env:UF_GODOT -ArgumentList $argsList -WorkingDirectory $source -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
-              if (!$proc.WaitForExit(180000)) { $proc.Kill($true); Write-Output "UF_OUTPUT_CI mode=$($case.name) timeout=true"; $ok = $false; continue }
+              if (!$proc.WaitForExit(180000)) { $proc.Kill($true); Write-Output "UF_STORAGE_NOTE_CI mode=$($case.name) timeout=true"; $ok = $false; continue }
               $log = @(Get-Content -LiteralPath $out,$err)
-              $result = @($log | Where-Object { $_ -cmatch '^\[UF_SUITE_RESULT\] suite=(?:uf_reserved_production_output|uf_stockpile_output) total=\d{1,2} passed=\d{1,2} failed=\d{1,2} ok=(?:true|false)$' })
-              $wanted = "[UF_SUITE_RESULT] suite=$($case.suite) total=$($case.total) passed=$($case.passed) failed=$($case.failed) ok=$($case.okay)"
-              $checks = @($log | Where-Object { $_ -cmatch '^\[(?:PASS|FAIL)\] (?:reserved_output_[a-z_]+|capacity_[a-z_]+)(?:\s|$)' })
-              $fail = @($checks | Where-Object { $_ -cmatch '^\[FAIL\]' })
-              $expectedFailure = @($fail | Where-Object { $_ -cmatch '^\[FAIL\] reserved_output_exact_group_unchanged(?:\s|$)' }).Count
-              $safe = @($checks | ForEach-Object { if ($_ -cmatch '^\[(PASS|FAIL)\] (capacity_[a-z_]+|reserved_output_[a-z_]+)') {"$($Matches[1]) $($Matches[2])"} })
+              $result = @($log | Where-Object { $_ -cmatch '^UF_MANUAL_INGOT_FULL_FEEDBACK passed=\d{1,2} total=\d{1,2}$' })
+              $fail = @($log | Where-Object { $_ -cmatch '^MANUAL_INGOT_INTAKE FAIL ' })
+              $wantedFail = @($fail | Where-Object { $_ -ceq 'MANUAL_INGOT_INTAKE FAIL real right click explains the full destination; no intake and no change to cargo' }).Count
               $bad = @($log | Where-Object { $_ -cmatch '^(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" })
               foreach ($line in $result) { Write-Output "$($case.name) $line" }
-              foreach ($line in $safe) { Write-Output "$($case.name) $line" }
-              Write-Output "UF_OUTPUT_CI mode=$($case.name) checks=$($checks.Count) fail=$($fail.Count) group_fail=$expectedFailure exit=$($proc.ExitCode) errors=$($bad.Count)"
-              $ok = $ok -and $proc.ExitCode -eq $case.exit -and $bad.Count -eq 0 -and $result.Count -eq 1 -and $result[0] -ceq $wanted -and $checks.Count -eq $case.total -and $fail.Count -eq $case.failed -and $expectedFailure -eq $case.failed
+              Write-Output "UF_STORAGE_NOTE_CI mode=$($case.name) fail=$($fail.Count) missing_full_note=$wantedFail exit=$($proc.ExitCode) errors=$($bad.Count)"
+              $expectedFails = [int]($case.name -eq 'before')
+              $ok = $ok -and $proc.ExitCode -eq $case.exit -and $bad.Count -eq 0 -and $result.Count -eq 1 -and $result[0] -ceq $case.marker -and $fail.Count -eq $expectedFails -and $wantedFail -eq $expectedFails
             }
             if (!$ok) { throw 'failed' }
-          } catch { throw 'UF_OUTPUT_CI result=failed' }
-          Write-Output 'UF_OUTPUT_CI result=passed'
+          } catch { throw 'UF_STORAGE_NOTE_CI result=failed' }
+          Write-Output 'UF_STORAGE_NOTE_CI result=passed'
