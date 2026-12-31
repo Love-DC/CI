@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'fauna-fog-cycle') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne 'fa250fe23f4dd06b050f4595d65c520da81e4d39') {
+          if ($request.source_sha -cne 'c8963cd8654e527ee75bae25af839283a3876748') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -75,7 +75,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
           $exact = (git -C $source rev-parse HEAD | Out-String).Trim()
-          if ($LASTEXITCODE -ne 0 -or $exact -cne 'fa250fe23f4dd06b050f4595d65c520da81e4d39') { throw 'wrong source' }
+          if ($LASTEXITCODE -ne 0 -or $exact -cne 'c8963cd8654e527ee75bae25af839283a3876748') { throw 'wrong source' }
           $temp = Join-Path $env:RUNNER_TEMP 'uf-history-private'
           function Run-Private([string]$lane,[string[]]$flags) {
             $dir = New-Item -ItemType Directory -Path (Join-Path $temp $lane) -Force
@@ -111,6 +111,8 @@ jobs:
             if ($import.timeout -or $import.exit -ne 0 -or $errors.Count -ne 0) { throw 'import failed' }
             $r = Run-Private 'uf-fauna-inspection-fog-cycle' @('--path','godot','--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--audio-driver','Dummy','--script','res://scripts/dev/test_fauna_inspection_window.gd','--','--uf-fauna-fog-cycle-only')
             $fatal = @(Errors $r).Count
+            $loss = @($r.lines | Where-Object { $_ -cmatch '^UF_FOG_CYCLE_LOSS bits=([0-9]|[1-5][0-9]|6[0-3])$' })
+            if ($loss.Count -eq 1) { Write-Output $loss[0] }
             $passed = @($r.lines | Where-Object { $_ -cmatch '^FAUNA_INSPECTION PASS gate=[1-4]$' }).Count
             $mark = @($r.lines | Where-Object { $_ -ceq 'UF_FAUNA_INSPECTION passed=4 total=4' }).Count
             Write-Output "UF_FOG_CYCLE head=$exact passes=$passed exit=$($r.exit) timeout=$([int]$r.timeout) fatal=$fatal completion=$mark"
