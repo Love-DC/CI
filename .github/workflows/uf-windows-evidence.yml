@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'natural-day') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '730281e214394021a965302ed20d3b26cbc413d5') {
+          if ($request.source_sha -cne '00f5148d0be100a259dbda30fb712cf28eb7358a') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -93,6 +93,8 @@ jobs:
             $fatal = @($d.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" }).Count
             $rows = @($d.lines | Where-Object { $_ -cmatch '^UF_NATURAL_COLONY_DAY stage=(launch|construction|food_source|cook|running|colony_lost|clock_changed|food|rest|complete|wall_timeout|checkpoint_failed) elapsed=\d+ stocked=[01] fed=[012] rested=[012] alive=[01] crossed=[01]$' })
             if ($rows.Count -eq 1) { Write-Output $rows[0] }
+            $buildBlock = @($d.lines | Where-Object { $_ -cmatch '^UF_NATURAL_DAY_BUILD_BLOCK stage=(setup|speed_control|speed_selected|scout_order|scout_arrival|build_menu|valid_site|pointer_placed|completion) step=[0-4] status=(unknown|waiting_for_materials|ready_to_build|under_construction|building|complete)$' })
+            if ($buildBlock.Count -eq 1) { Write-Output $buildBlock[0] }
             Write-Output "UF_NATURAL_DAY_GATE source=${{ steps.request.outputs.sha }} exit=$($d.exit) timeout=$($d.timeout) fatal=$fatal marks=$($rows.Count)"
             if ($d.exit -ne 0 -or $d.timeout -ne 0 -or $fatal -ne 0 -or $rows.Count -ne 1 -or $rows[0] -cnotmatch '^UF_NATURAL_COLONY_DAY stage=complete elapsed=(1[2-9][0-9]{2}|[2-9][0-9]{3}|[1-9][0-9]{4,}) stocked=1 fed=2 rested=2 alive=1 crossed=1$') { throw 'Natural day witness did not pass.' }
             $saved = @($d.lines | Where-Object { $_ -ceq 'UF_NATURAL_DAY_SAVE stage=ok' }).Count
