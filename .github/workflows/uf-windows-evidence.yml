@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'native-hud-command') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne 'f02be9636604b913b2aa18cf700251ac03f2d9e6') {
+          if ($request.source_sha -cne 'ee97091e7ea8485a64a367c9d52adbfb163e053e') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -75,7 +75,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
           $exact = (git -C $source rev-parse HEAD | Out-String).Trim()
-          if ($LASTEXITCODE -ne 0 -or $exact -cne 'f02be9636604b913b2aa18cf700251ac03f2d9e6') { throw 'wrong source' }
+          if ($LASTEXITCODE -ne 0 -or $exact -cne 'ee97091e7ea8485a64a367c9d52adbfb163e053e') { throw 'wrong source' }
           $temp = Join-Path $env:RUNNER_TEMP 'uf-native-cli-private'
           New-Item -ItemType Directory -Path $temp | Out-Null
           $log = Join-Path $temp 'runner.log'
@@ -87,6 +87,10 @@ jobs:
             if ($errors.Count) { throw 'runner parse failed' }
             $PSNativeCommandUseErrorActionPreference = $false
             $pwsh = (Get-Process -Id $PID).Path
+            $aliasedEngine = Join-Path (Split-Path $env:UF_GODOT) 'godot.exe'
+            Copy-Item -LiteralPath $env:UF_GODOT -Destination $aliasedEngine -ErrorAction Stop
+            if ((Get-FileHash -LiteralPath $aliasedEngine).Hash -cne (Get-FileHash -LiteralPath $env:UF_GODOT).Hash) { throw 'Engine alias bytes changed.' }
+            $env:UF_GODOT = $aliasedEngine
             & $pwsh -NoProfile -NonInteractive -File $script -Godot $env:UF_GODOT -Suite Hud -Gui -GuiAudioDriver Dummy -OutputRoot $temp *> $log
             $exit = $LASTEXITCODE
             $summaryFiles = @(Get-ChildItem -Path $temp -Filter 'summary.json' -Recurse -File)
