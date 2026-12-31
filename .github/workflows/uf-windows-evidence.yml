@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'post-night-storage') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '1509678bc61501b7589a93aea3e1188854a7f99c') {
+          if ($request.source_sha -cne '8fc01bd2d4d18f3f28dabe8dd1e3d434cf52ef74') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -166,7 +166,7 @@ jobs:
               $fatal = @($r.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" }).Count
               $marks = @($r.lines | Where-Object { $_ -ceq $expected }).Count
               if ($isStorageCold) {
-                $states = @($r.lines | Where-Object { $_ -cmatch '^UF_POST_NIGHT_WOOD_STORAGE_COLD stage=(ok|profile|witness|identity|save_mismatch|menu|continue|load|restored_colony|restored_storage|checkpoint_modified)$' })
+                $states = @($r.lines | Where-Object { $_ -cmatch '^UF_POST_NIGHT_WOOD_STORAGE_COLD stage=(ok|profile|witness|identity|save_mismatch|menu|continue|load|continued_slot|restored_colony|actor_restore_pending|storage_identity|storage_stock|speed_unchanged|speed_unavailable|checkpoint_modified)$' })
                 foreach ($state in $states) { Write-Output $state }
               }
               $phases = @($r.lines | Where-Object { $_ -cmatch '^UF_FIRST_NIGHT_DIAG phase=[0-9]+ result=[a-z_]+' })
@@ -177,7 +177,7 @@ jobs:
               $numbers = if ($isPost) { (1..4) + @(21) + (5..13) + (22..24) } else { 1..20 }
               $want = @($numbers | ForEach-Object { "UF_FIRST_NIGHT_DIAG phase=$_ result=pass" })
               $match = $isCold -or (($phases -join '|') -ceq ($want -join '|'))
-              Write-Output "UF_FIRST_NIGHT_GATE head=1509678bc61501b7589a93aea3e1188854a7f99c phase=$stage exit=$($r.exit) timeout=$($r.timed_out) markers=$marks milestones=$($phases.Count) fatal=$fatal"
+              Write-Output "UF_FIRST_NIGHT_GATE head=8fc01bd2d4d18f3f28dabe8dd1e3d434cf52ef74 phase=$stage exit=$($r.exit) timeout=$($r.timed_out) markers=$marks milestones=$($phases.Count) fatal=$fatal"
               if ($r.exit -ne 0 -or $r.timed_out -ne 0 -or $fatal -ne 0 -or $marks -ne 1 -or !$match) { throw 'first-night evidence failed' }
             }
           } catch { throw "UF_EMERGENCY_NATIVE failed_stage=$stage" } finally {
