@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'source-preflight') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne 'f14ea4ed8acac5044bea7af9678307597e63685a') {
+          if ($request.source_sha -cne 'f63e181f4546c3230e04ea9aa46426f4f192c0ce') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -76,7 +76,7 @@ jobs:
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
           $script = Join-Path $source 'tools/build-windows.ps1'
           $exact = (git -C $source rev-parse HEAD | Out-String).Trim()
-          if ($LASTEXITCODE -ne 0 -or $exact -cne 'f14ea4ed8acac5044bea7af9678307597e63685a') { throw 'wrong source' }
+          if ($LASTEXITCODE -ne 0 -or $exact -cne 'f63e181f4546c3230e04ea9aa46426f4f192c0ce') { throw 'wrong source' }
           function Must-Reject([string]$wanted, [scriptblock]$run) {
             $rejected = $false
             try { $null = & $run } catch { $rejected = $_.Exception.Message -ceq $wanted }
