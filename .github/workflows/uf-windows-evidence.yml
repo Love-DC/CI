@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'natural-day') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '9dc026be4eccdda8f9c93b1afc71862f47eb9a7b') {
+          if ($request.source_sha -cne '60bae246d84c5fa164b8c92f4154fc2754bb6090') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -69,7 +69,7 @@ jobs:
             throw 'Expected Windows editor or release template missing.'
           }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
-      - name: Preflight the exact short agriculture fixture and report safe classifications
+      - name: Verify ongoing attack survival interruption
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -89,20 +89,29 @@ jobs:
           try {
             $i = Run-Private 'import' @('--headless','--path','godot','--editor','--import') 180000
             if ($i.exit -ne 0 -or $i.timeout -ne 0) { throw 'Asset import failed.' }
-            function Show-Farm([string]$stage, $r) {
-              $parse = @($r.lines | Where-Object { $_ -match '^\s*(?:SCRIPT ERROR:\s*)?Parse Error:' }).Count
-              $load = @($r.lines | Where-Object { $_ -match '^\s*ERROR: Failed to load script' }).Count
+            function Check-Attack([string]$stage,[string]$test,[int]$exit,[string]$expected) {
+              $r = Run-Private $stage @('--headless','--path','godot','--script',"res://scripts/dev/$test") 90000
               $fatal = @($r.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch '^ERROR: [0-9]+ resources still in use at exit ' }).Count
-              Write-Output "UF_FARM_SHORT stage=$stage exit=$($r.exit) timeout=$($r.timeout) parse=$parse load=$load fatal=$fatal"
-              foreach ($line in $r.lines) {
-                if ($line -match 'res://scripts/dev/test_sown_berry_streamer_history\.gd:(?<num>[0-9]{1,4})\b') { Write-Output ('UF_FARM_SHORT_FIXTURE line={0}' -f $Matches.num) }
-                if ($line -cmatch '^UF_FARM_STREAMER_CONTROL deferred=[01] live=[01] recovered=[01]$') { Write-Output $line }
-              }
-              if ($r.exit -ne 0 -or $r.timeout -ne 0 -or $fatal -ne 0) { throw 'Farm short fixture did not pass.' }
+              $hits = @($r.lines | Where-Object { $_ -ceq $expected }).Count
+              Write-Output "UF_ATTACK_GATE stage=$stage exit=$($r.exit) timeout=$($r.timeout) fatal=$fatal expected=$hits"
+              if ($r.exit -ne $exit -or $r.timeout -ne 0 -or $fatal -ne 0 -or $hits -ne 1) { throw 'Attack acceptance did not match.' }
             }
-            $fixture = 'res://scripts/dev/test_sown_berry_streamer_history.gd'
-            Show-Farm 'parse' (Run-Private 'parse' @('--headless','--path','godot','--check-only','--script',$fixture) 90000)
-            $spec = Run-Private 'fixture' @('--headless','--path','godot','--script',$fixture) 90000
-            Show-Farm 'fixture' $spec
-            if (@($spec.lines | Where-Object { $_ -ceq 'UF_FARM_STREAMER_CONTROL deferred=1 live=1 recovered=1' }).Count -ne 1) { throw 'Farm short acceptance marker did not match.' }
+            $parse = Run-Private 'parse' @('--headless','--path','godot','--check-only','--script','res://scripts/dev/test_attack_continuing_urgent.gd') 90000
+            if ($parse.exit -ne 0 -or $parse.timeout -ne 0) { throw 'Guard fixture preflight failed.' }
+            Check-Attack 'fixed' 'test_attack_continuing_urgent.gd' 0 'UF_ATTACK_CONTINUING normal=1 moving=1 cycle=1 eating=1'
+            Check-Attack 'start' 'test_attack_urgent_needs.gd' 0 'UF_ATTACK_URGENT eat=1 forage=1 empty=1 regular=1'
+            $file = Join-Path $source 'godot/scripts/dev/colony_exploration.gd'
+            $data = [IO.File]::ReadAllText($file)
+            $data = $data.Replace([string][char]13, '')
+            $before = ('		if mode == "attack":','			if str(worker.get("work_kind")) != "attack":','				_combat_orders.erase(id)','			else:','				_cancel_attack_for_urgent_needs(worker, id)','			continue','		if bool(worker.get("has_move_target")):','			continue' -join [char]10)
+            $after = ('		if mode == "attack":','			if str(worker.get("work_kind")) != "attack":','				_combat_orders.erase(id)','			continue','		if bool(worker.get("has_move_target")):','			continue' -join [char]10)
+            if ([regex]::Matches($data, [regex]::Escape($before)).Count -ne 1) { throw 'Attack counterexample anchor mismatch.' }
+            $data = $data.Replace($before, $after)
+            $before = ('	return true','','','func _cancel_attack_for_urgent_needs(worker: Object, id: String) -> bool:','	if str(worker.get("work_kind")) != "attack" or not _draft_needs_release(worker, id):','		return false','	if combat_mode(id) == "attack":','		_combat_orders.erase(id)','	worker.call("cancel_work")','	if selected_colonist_ids().has(id):','		show_toast(tr("Attack ended for urgent needs."))','	return true','','','func _apply_attack_cycle(worker: Object) -> void:','	if _cancel_attack_for_urgent_needs(worker, str(worker.get("stable_id"))):','		return','	if colony == null:','		worker.call("cancel_work")','		return' -join [char]10)
+            $after = ('	return true','','','func _apply_attack_cycle(worker: Object) -> void:','	if colony == null:','		worker.call("cancel_work")','		return' -join [char]10)
+            if ([regex]::Matches($data, [regex]::Escape($before)).Count -ne 1) { throw 'Attack counterexample anchor mismatch.' }
+            $data = $data.Replace($before, $after)
+            [IO.File]::WriteAllText($file, $data, [Text.UTF8Encoding]::new($false))
+            if ((& git hash-object $file) -cne 'b38266ce3ef52d3f5dc51795091dc5c53c6b92d4') { throw 'Attack negative control is not the exact main controller blob.' }
+            Check-Attack 'original' 'test_attack_continuing_urgent.gd' 1 'UF_ATTACK_CONTINUING normal=1 moving=0 cycle=0 eating=1'
           } finally { Remove-Item -LiteralPath $profile -Recurse -Force -ErrorAction SilentlyContinue }
