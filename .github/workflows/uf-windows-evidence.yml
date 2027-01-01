@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'natural-day') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne 'f1a97efa3c3880e1253a1168b0c452f16aed9b75') {
+          if ($request.source_sha -cne 'e95d29146562f2c91ded4065671e2420225b7bc1') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -112,6 +112,8 @@ jobs:
             $farmFatal = @($farm.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: (Capture not registered: 'beehave'\.|[0-9]+ resources still in use at exit )" }).Count
             $proof = @($farm.lines | Where-Object { $_ -cmatch '^UF_NATURAL_DAY_FARM stage=[a-z_]{1,30} passed=[0-4] total=[0-4]$' })
             if ($proof.Count -eq 1) { Write-Output $proof[0] }
+            $guard = @($farm.lines | Where-Object { $_ -ceq 'UF_FARM_REPLANT_DIAG stage=guard last_pass=0' }).Count
+            if ($guard -eq 1) { Write-Output 'UF_NATURAL_FARM_GUARD rejected=1' }
             Write-Output "UF_NATURAL_FARM_GATE exit=$($farm.exit) timeout=$($farm.timeout) fatal=$farmFatal marks=$($proof.Count)"
             if ($farm.exit -ne 0 -or $farm.timeout -ne 0 -or $farmFatal -ne 0 -or $proof.Count -ne 1 -or $proof[0] -cne 'UF_NATURAL_DAY_FARM stage=ok passed=4 total=4') { throw 'Natural day farming did not pass.' }
           } finally { Remove-Item -LiteralPath $profile -Recurse -Force -ErrorAction SilentlyContinue }
