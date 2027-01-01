@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'gameplay') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '945aeb0ff835b09db6d38aae0eb8368d5a940bc5') {
+          if ($request.source_sha -cne '605d4db1c9a4bb43900e0f436dbd9e53dced17c4') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -72,7 +72,7 @@ jobs:
       - name: Verify native Windows pantry recovery followed by same-save replant
         shell: pwsh
         env:
-          EXPECTED_SHA: 945aeb0ff835b09db6d38aae0eb8368d5a940bc5
+          EXPECTED_SHA: 605d4db1c9a4bb43900e0f436dbd9e53dced17c4
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
@@ -105,6 +105,7 @@ jobs:
             $lines = @(Get-Content -LiteralPath $log)
             $marker = @($lines | Where-Object { $_ -cmatch '^UF_(NAMED_BERRY_RESCUE|FARM_REPLANT_SAME_SAVE|FARM_REPLANT_COLD) passed=[0-9]+ total=[0-9]+$' })
             $marker | Write-Output
+            @($lines | Where-Object { $_ -cmatch '^UF_FARM_HUD_STATE phase=(before|after) compact=[01] roster=[01] panel=[01] mode=[01] identity=[01] guide=[01] renaming=[01] orders=[01] orders_tree=[01] row=[01] grow=[01] grow_tree=[01]$' } | Select-Object -First 4) | ForEach-Object { Write-Output $_ }
             $parseCount = @($lines | Where-Object { $_ -match 'Parse Error:' }).Count
             $scriptCount = @($lines | Where-Object { $_ -match '^\s*SCRIPT ERROR:' }).Count
             $engineCount = @($lines | Where-Object { $_ -match '^\s*ERROR:' }).Count
