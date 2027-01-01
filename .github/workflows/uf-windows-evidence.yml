@@ -51,8 +51,6 @@ jobs:
             'Godot_v4.7.2-stable_export_templates.tpz' = 'f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011'
           }
           foreach ($asset in $assets.GetEnumerator()) {
-            Check-Fauna 'fixed' 'test_fauna_blocked_food.gd' 0 'UF_FAUNA_BLOCKED_FOOD detour=1 direct=1'
-            Check-Fauna 'projection' 'test_fauna_live_projection.gd' 0 'FAUNA_PROJECTION checks=15 failures=0'
             $file = Join-Path $env:RUNNER_TEMP $asset.Key
             Invoke-WebRequest -Uri "$release/$($asset.Key)" -OutFile $file
             if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $asset.Value) {
@@ -100,6 +98,8 @@ jobs:
             }
             $parse = Run-Private 'parse' @('--headless','--path','godot','--check-only','--script','res://scripts/dev/test_fauna_blocked_food.gd') 90000
             if ($parse.exit -ne 0 -or $parse.timeout -ne 0) { throw 'Guard fixture preflight failed.' }
+            Check-Fauna 'fixed' 'test_fauna_blocked_food.gd' 0 'UF_FAUNA_BLOCKED_FOOD detour=1 direct=1'
+            Check-Fauna 'projection' 'test_fauna_live_projection.gd' 0 'FAUNA_PROJECTION checks=15 failures=0'
             $file = Join-Path $source 'godot/scripts/world/fauna_ecology.gd'
             $data = [IO.File]::ReadAllText($file)
             $data = $data.Replace([string][char]13, '')
