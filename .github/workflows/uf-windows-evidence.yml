@@ -101,7 +101,7 @@ jobs:
             $file = Join-Path $source 'godot/scripts/dev/colony_exploration.gd'
             $data = [IO.File]::ReadAllText($file)
             $data = $data.Replace([string][char]13, '')
-            $pattern = '(?m)^\t# A guard may keep the order while recovering, but cannot strike while down\.\n\tif bool\(worker\.get\("incapacitated"\)\):\n\t\tcontinue\n'
+            $pattern = '(?m)^\t\t# A guard may keep the order while recovering, but cannot strike while down\.\n\t\tif bool\(worker\.get\("incapacitated"\)\):\n\t\t\tcontinue\n'
             $target = [regex]::new($pattern)
             if ($target.Matches($data).Count -ne 1) { throw 'Guard negative control anchor mismatch.' }
             [IO.File]::WriteAllText($file, $target.Replace($data,'',1), [Text.UTF8Encoding]::new($false))
