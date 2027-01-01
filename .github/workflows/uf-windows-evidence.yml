@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'natural-day') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '3235b8e977f4f53cfeefc09638add0de654a94b1') {
+          if ($request.source_sha -cne '00b8699776b08df8ae04a21cac16e01ec25f30b8') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -101,8 +101,10 @@ jobs:
             Write-Output "UF_PROBE_ERROR parse=$parse infer=$infer scope=$scope load=$load script=$script line=$lineNum"
             $rows = @($d.lines | Where-Object { $_ -cmatch '^UF_FIRST_MEAL_PROBE stage=(launch|construction|food_source|food_delivery|cook|complete|colony_lost) stocked=[01] alive=[01]$' })
             $observed = @($d.lines | Where-Object { $_ -cmatch '^UF_FOOD_DELIVERY_OBS marks=[0-9]{1,3} loaded=[0-9]{1,3} ground=[0-9]{1,3} cargo=[0-9]{1,3} pantry=[0-9]{1,3} harvest=[01] haul=[01] fed=[012]$' })
+            $route = @($d.lines | Where-Object { $_ -cmatch '^UF_FOOD_ROUTE_OBS visible=[0-9]{1,3} hidden=[0-9]{1,3} claim=[01] pickup=[01] pickup_claim=[01]$' })
+            if ($route.Count -eq 1) { Write-Output $route[0] }
             if ($observed.Count -eq 1) { Write-Output $observed[0] }
             if ($rows.Count -eq 1) { Write-Output $rows[0] }
             Write-Output "UF_FIRST_MEAL_GATE exit=$($d.exit) timeout=$($d.timeout) fatal=$fatal marks=$($rows.Count) observations=$($observed.Count)"
-            if ($d.exit -ne 0 -or $d.timeout -ne 0 -or $fatal -ne 0 -or $observed.Count -ne 1 -or $rows.Count -ne 1 -or $rows[0] -cne 'UF_FIRST_MEAL_PROBE stage=complete stocked=1 alive=1') { throw 'Independent first meal did not pass.' }
+            if ($d.exit -ne 0 -or $d.timeout -ne 0 -or $fatal -ne 0 -or $observed.Count -ne 1 -or $route.Count -ne 1 -or $rows.Count -ne 1 -or $rows[0] -cne 'UF_FIRST_MEAL_PROBE stage=complete stocked=1 alive=1') { throw 'Independent first meal did not pass.' }
           } finally { Remove-Item -LiteralPath $profile -Recurse -Force -ErrorAction SilentlyContinue }
