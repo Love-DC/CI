@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'gameplay') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '835ff6addb7c10a596baacda752c05683efb89e1') {
+          if ($request.source_sha -cne '945aeb0ff835b09db6d38aae0eb8368d5a940bc5') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -72,7 +72,7 @@ jobs:
       - name: Verify native Windows pantry recovery followed by same-save replant
         shell: pwsh
         env:
-          EXPECTED_SHA: 835ff6addb7c10a596baacda752c05683efb89e1
+          EXPECTED_SHA: 945aeb0ff835b09db6d38aae0eb8368d5a940bc5
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
