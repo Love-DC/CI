@@ -114,6 +114,8 @@ jobs:
             if ($proof.Count -eq 1) { Write-Output $proof[0] }
             $guard = @($farm.lines | Where-Object { $_ -ceq 'UF_FARM_REPLANT_DIAG stage=guard last_pass=0' }).Count
             if ($guard -eq 1) { Write-Output 'UF_NATURAL_FARM_GUARD rejected=1' }
+            $mature = @($farm.lines | Where-Object { $_ -cmatch '^UF_FARM_MATURE_OBS sim_sec=[0-9]{1,4} biomass_pct=[0-9]{1,3} berry=[01] visible=[01] active=[01] corrupt=[01] harvest_paused=[01]$' })
+            if ($mature.Count -eq 1) { Write-Output $mature[0] }
             Write-Output "UF_NATURAL_FARM_GATE exit=$($farm.exit) timeout=$($farm.timeout) fatal=$farmFatal marks=$($proof.Count)"
             if ($farm.exit -ne 0 -or $farm.timeout -ne 0 -or $farmFatal -ne 0 -or $proof.Count -ne 1 -or $proof[0] -cne 'UF_NATURAL_DAY_FARM stage=ok passed=4 total=4') { throw 'Natural day farming did not pass.' }
           } finally { Remove-Item -LiteralPath $profile -Recurse -Force -ErrorAction SilentlyContinue }
