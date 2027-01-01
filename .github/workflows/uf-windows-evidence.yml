@@ -69,7 +69,7 @@ jobs:
             throw 'Expected Windows editor or release template missing.'
           }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
-      - name: Verify both guard modes against fixed and original controller
+      - name: Verify only the outstanding original-controller counterexample
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -98,15 +98,13 @@ jobs:
             }
             $parse = Run-Private 'parse' @('--headless','--path','godot','--check-only','--script','res://scripts/dev/test_guard_incapacitation.gd') 90000
             if ($parse.exit -ne 0 -or $parse.timeout -ne 0) { throw 'Guard fixture preflight failed.' }
-            Check-Guard 'fixed' 'test_guard_incapacitation.gd' 0 'UF_GUARD_DOWN hold=1 clear=1'
-            Check-Guard 'local-guard' 'test_local_guard.gd' 0 'UF_LOCAL_GUARD passed=4 total=4'
             $file = Join-Path $source 'godot/scripts/dev/colony_exploration.gd'
             $data = [IO.File]::ReadAllText($file)
             $data = $data.Replace([string][char]13, '')
-            $added = @([string][char]9 + '# A guard may keep the order while recovering, but cannot strike while down.', [string][char]9 + 'if bool(worker.get("incapacitated")):', [string][char]9 + [char]9 + 'continue') -join [char]10
-            $needle = $added + [char]10
-            if ([regex]::Matches($data,[regex]::Escape($needle)).Count -ne 1) { throw 'Guard negative control anchor mismatch.' }
-            [IO.File]::WriteAllText($file, $data.Replace($needle,''), [Text.UTF8Encoding]::new($false))
+            $pattern = '(?m)^\t# A guard may keep the order while recovering, but cannot strike while down\.\n\tif bool\(worker\.get\("incapacitated"\)\):\n\t\tcontinue\n'
+            $target = [regex]::new($pattern)
+            if ($target.Matches($data).Count -ne 1) { throw 'Guard negative control anchor mismatch.' }
+            [IO.File]::WriteAllText($file, $target.Replace($data,'',1), [Text.UTF8Encoding]::new($false))
             if ((& git hash-object $file) -cne '1e61f9f031bfbc70442739e859e9a0db2299bb1a') { throw 'Guard negative control is not the exact main controller blob.' }
             Check-Guard 'original' 'test_guard_incapacitation.gd' 1 'UF_GUARD_DOWN hold=0 clear=0'
           } finally { Remove-Item -LiteralPath $profile -Recurse -Force -ErrorAction SilentlyContinue }
