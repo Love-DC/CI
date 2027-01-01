@@ -1,4 +1,4 @@
-name: UF Bash verification (evidence only)
+name: UF Windows verification (evidence only)
 on:
   push:
     branches: [ci/uf-windows-playcheck-79cca193]
@@ -10,8 +10,8 @@ permissions:
 jobs:
   windows-evidence:
     if: github.repository == 'Love-DC/CI'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    runs-on: windows-2025
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'natural-day') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne '1ea87f5399c7d33394005b01897c330796c236a1') {
+          if ($request.source_sha -cne '5e2b334f4ab002db6c6e9b746b26c849fcd0a965') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -39,27 +39,60 @@ jobs:
           path: source
           fetch-depth: 1
           persist-credentials: false
-      - name: Verify private evidence harness failures
-        shell: bash
+      - name: Provision verified Godot 4.7.2
+        id: provision
+        shell: pwsh
         run: |
-          set -euo pipefail
-          [[ $(git -C source rev-parse HEAD) == '${{ steps.request.outputs.sha }}' ]]
-          [[ -z $(git -C source status --porcelain) ]]
-          tmp=$(mktemp -d)
-          trap 'rm -rf -- "$tmp"' EXIT
-          root=source/docs/production/reviews/uf-phase4b-evidence/harness
-          n=0
-          for name in run_automated run_existing_gui run_phase4b; do
-            ((n+=1))
-            bash -n "$root/$name.sh" >"$tmp/syntax.log" 2>&1
-            sed "s|^OUT=/out|OUT=$tmp/out$n|" "$root/$name.sh" > "$tmp/run$n.sh"
-            rc=0
-            UF_HARNESS_SELF_TEST=1 bash "$tmp/run$n.sh" >"$tmp/test.log" 2>&1 || rc=$?
-            case "$n" in
-              1|2) proof="$tmp/out$n/harness_self_test.exit" ;;
-              3) proof="$tmp/out$n/phase4b/exits/harness_self_test.exit" ;;
-            esac
-            [[ $rc == 1 && -f "$proof" && $(cat "$proof") == 17 ]]
-            printf 'UF_FAUNA_HARNESS script=%s exit=1 recorded=17\n' "$n"
-          done
-          [[ $n -eq 3 ]]
+          $ErrorActionPreference = 'Stop'
+          $version = '4.7.2-stable'
+          $release = 'https://github.com/godotengine/godot/releases/download/' + $version
+          $assets = @{
+            'Godot_v4.7.2-stable_win64.exe.zip' = '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953'
+            'Godot_v4.7.2-stable_export_templates.tpz' = 'f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011'
+          }
+          foreach ($asset in $assets.GetEnumerator()) {
+            $file = Join-Path $env:RUNNER_TEMP $asset.Key
+            Invoke-WebRequest -Uri "$release/$($asset.Key)" -OutFile $file
+            if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $asset.Value) {
+              throw 'Official release asset failed SHA-256 verification.'
+            }
+          }
+          $editor = Join-Path $env:RUNNER_TEMP 'uf-editor'
+          $templates = Join-Path $env:RUNNER_TEMP 'uf-templates'
+          Expand-Archive -LiteralPath (Join-Path $env:RUNNER_TEMP 'Godot_v4.7.2-stable_win64.exe.zip') -DestinationPath $editor
+          [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $env:RUNNER_TEMP 'Godot_v4.7.2-stable_export_templates.tpz'), $templates)
+          $target = Join-Path $env:APPDATA 'Godot/export_templates/4.7.2.stable'
+          New-Item -ItemType Directory -Path $target -Force | Out-Null
+          Copy-Item -Path (Join-Path $templates 'templates/*') -Destination $target -Recurse -Force
+          $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64_console.exe'
+          if (!(Test-Path -LiteralPath $engine -PathType Leaf) -or !(Test-Path -LiteralPath (Join-Path $target 'windows_release_x86_64.exe') -PathType Leaf)) {
+            throw 'Expected Windows editor or release template missing.'
+          }
+          "UF_GODOT=$engine" >> $env:GITHUB_ENV
+      - name: Run actual streamer farm history control
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          if ((git -C $source rev-parse HEAD) -cne '${{ steps.request.outputs.sha }}' -or @(git -C $source status --porcelain).Count -ne 0) { throw 'Exact source verification failed.' }
+          if ((& $env:UF_GODOT --version) -cnotmatch '^4\.7\.2\.stable\.') { throw 'Unexpected Godot version.' }
+          $profile = Join-Path $env:RUNNER_TEMP ('uf-ci-first-meal-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $profile | Out-Null
+          $env:APPDATA = $profile; $env:LOCALAPPDATA = $profile; $env:UF_CI_FIRST_MEAL_PROFILE = $profile
+          function Run-Private([string]$stage,[string[]]$arguments,[int]$budget) {
+            $out = Join-Path $profile "$stage.out"; $err = Join-Path $profile "$stage.err"
+            $process = Start-Process -FilePath $env:UF_GODOT -ArgumentList $arguments -WorkingDirectory $source -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+            $timedOut = !$process.WaitForExit($budget)
+            if ($timedOut) { $process.Kill($true); $process.WaitForExit() }
+            return @{ exit = $process.ExitCode; timeout = [int]$timedOut; lines = @((Get-Content -LiteralPath $out) + (Get-Content -LiteralPath $err)) }
+          }
+          try {
+            $i = Run-Private 'import' @('--headless','--path','godot','--editor','--import') 180000
+            if ($i.exit -ne 0 -or $i.timeout -ne 0) { throw 'Asset import failed.' }
+            $d = Run-Private 'farm-history-control' @('--headless','--path','godot','--script','res://scripts/dev/test_sown_berry_streamer_history.gd') 90000
+            $fatal = @($d.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch "^ERROR: [0-9]+ resources still in use at exit " }).Count
+            $rows = @($d.lines | Where-Object { $_ -cmatch '^UF_FARM_STREAMER_CONTROL deferred=[01] live=[01] recovered=[01]$' })
+            if ($rows.Count -eq 1) { Write-Output $rows[0] }
+            Write-Output "UF_FARM_STREAMER_GATE exit=$($d.exit) timeout=$($d.timeout) fatal=$fatal marks=$($rows.Count)"
+            if ($d.exit -ne 0 -or $d.timeout -ne 0 -or $fatal -ne 0 -or $rows.Count -ne 1 -or $rows[0] -cne 'UF_FARM_STREAMER_CONTROL deferred=1 live=1 recovered=1') { throw 'Farm history control failed.' }
+          } finally { Remove-Item -LiteralPath $profile -Recurse -Force -ErrorAction SilentlyContinue }
