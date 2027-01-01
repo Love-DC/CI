@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'natural-day') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne 'd1460e21325f29578d6fdebf7640aa5b7858a1f8') {
+          if ($request.source_sha -cne '5e2b334f4ab002db6c6e9b746b26c849fcd0a965') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -69,7 +69,7 @@ jobs:
             throw 'Expected Windows editor or release template missing.'
           }
           "UF_GODOT=$engine" >> $env:GITHUB_ENV
-      - name: Verify urgent survival command gate and original counterexample
+      - name: Preflight the exact short agriculture fixture and report safe classifications
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -89,24 +89,20 @@ jobs:
           try {
             $i = Run-Private 'import' @('--headless','--path','godot','--editor','--import') 180000
             if ($i.exit -ne 0 -or $i.timeout -ne 0) { throw 'Asset import failed.' }
-            function Check-Attack([string]$stage,[string]$test,[int]$exit,[string]$expected) {
-              $r = Run-Private $stage @('--headless','--path','godot','--script',"res://scripts/dev/$test") 90000
+            function Show-Farm([string]$stage, $r) {
+              $parse = @($r.lines | Where-Object { $_ -match '^\s*(?:SCRIPT ERROR:\s*)?Parse Error:' }).Count
+              $load = @($r.lines | Where-Object { $_ -match '^\s*ERROR: Failed to load script' }).Count
               $fatal = @($r.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch '^ERROR: [0-9]+ resources still in use at exit ' }).Count
-              $hits = @($r.lines | Where-Object { $_ -ceq $expected }).Count
-              Write-Output "UF_ATTACK_GATE stage=$stage exit=$($r.exit) timeout=$($r.timeout) fatal=$fatal expected=$hits"
-              if ($r.exit -ne $exit -or $r.timeout -ne 0 -or $fatal -ne 0 -or $hits -ne 1) { throw 'Attack acceptance did not match.' }
+              Write-Output "UF_FARM_SHORT stage=$stage exit=$($r.exit) timeout=$($r.timeout) parse=$parse load=$load fatal=$fatal"
+              foreach ($line in $r.lines) {
+                if ($line -match 'res://scripts/dev/test_sown_berry_streamer_history\.gd:(?<num>[0-9]{1,4})\b') { Write-Output ('UF_FARM_SHORT_FIXTURE line={0}' -f $Matches.num) }
+                if ($line -cmatch '^UF_FARM_STREAMER_CONTROL deferred=[01] live=[01] recovered=[01]$') { Write-Output $line }
+              }
+              if ($r.exit -ne 0 -or $r.timeout -ne 0 -or $fatal -ne 0) { throw 'Farm short fixture did not pass.' }
             }
-            $parse = Run-Private 'parse' @('--headless','--path','godot','--check-only','--script','res://scripts/dev/test_attack_urgent_needs.gd') 90000
-            if ($parse.exit -ne 0 -or $parse.timeout -ne 0) { throw 'Guard fixture preflight failed.' }
-            Check-Attack 'fixed' 'test_attack_urgent_needs.gd' 0 'UF_ATTACK_URGENT eat=1 forage=1 empty=1 regular=1'
-            Check-Attack 'guard' 'test_guard_incapacitation.gd' 0 'UF_GUARD_DOWN hold=1 clear=1'
-            $file = Join-Path $source 'godot/scripts/dev/colony_exploration.gd'
-            $data = [IO.File]::ReadAllText($file)
-            $data = $data.Replace([string][char]13, '')
-            $pattern = '\tif not colony\.call\("is_alive", actor_id\) or combat_mode\(actor_id\) == "draft" \\\n\t\t\tor _draft_needs_release\(_selected, actor_id\):\n'
-            $target = [regex]::new($pattern)
-            if ($target.Matches($data).Count -ne 1) { throw 'Attack negative control anchor mismatch.' }
-            [IO.File]::WriteAllText($file, $target.Replace($data, 'if not colony.call("is_alive", actor_id) or combat_mode(actor_id) == "draft":'.Insert(0,[string][char]9) + [char]10, 1), [Text.UTF8Encoding]::new($false))
-            if ((& git hash-object $file) -cne '20fdaca34d765a5d1fb1362107ec3933fd0b4719') { throw 'Attack negative control is not the exact main controller blob.' }
-            Check-Attack 'original' 'test_attack_urgent_needs.gd' 1 'UF_ATTACK_URGENT eat=0 forage=0 empty=0 regular=1'
+            $fixture = 'res://scripts/dev/test_sown_berry_streamer_history.gd'
+            Show-Farm 'parse' (Run-Private 'parse' @('--headless','--path','godot','--check-only','--script',$fixture) 90000)
+            $spec = Run-Private 'fixture' @('--headless','--path','godot','--script',$fixture) 90000
+            Show-Farm 'fixture' $spec
+            if (@($spec.lines | Where-Object { $_ -ceq 'UF_FARM_STREAMER_CONTROL deferred=1 live=1 recovered=1' }).Count -ne 1) { throw 'Farm short acceptance marker did not match.' }
           } finally { Remove-Item -LiteralPath $profile -Recurse -Force -ErrorAction SilentlyContinue }
