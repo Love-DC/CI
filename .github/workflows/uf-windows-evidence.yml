@@ -14,17 +14,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: 1203599dc5dbaf00fa7a67d33c1ac19ba0bb32a9
+          ref: 1a4098948c0786717e584e7a07543dfaa364d499
           token: ${{ secrets.UF_SOURCE_TOKEN }}
-          fetch-depth: 3
+          fetch-depth: 5
           persist-credentials: false
           submodules: recursive
       - name: Verify exact source and differential
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 1203599dc5dbaf00fa7a67d33c1ac19ba0bb32a9
-          test "$(git rev-parse HEAD^^)" = f31b7a750eaec6283b6af101e9be0ff42ad215ce
+          test "$(git rev-parse HEAD)" = 1a4098948c0786717e584e7a07543dfaa364d499
+          test "$(git rev-parse HEAD~4)" = f31b7a750eaec6283b6af101e9be0ff42ad215ce
           test -z "$(git status --porcelain)"
           b=Godot_v4.7.2-stable_linux.x86_64
           curl -fsSL --retry 3 "https://github.com/godotengine/godot/releases/download/4.7.2-stable/$b.zip" -o "$RUNNER_TEMP/godot.zip"
@@ -50,6 +50,6 @@ jobs:
           }
           probe candidate 0 1
           controller=godot/scripts/dev/colony_exploration.gd
-          git show "HEAD^^:$controller" >"$controller"
-          test "$(git hash-object "$controller")" = "$(git rev-parse "HEAD^^:$controller")"
+          git show "HEAD~4:$controller" >"$controller"
+          test "$(git hash-object "$controller")" = "$(git rev-parse "HEAD~4:$controller")"
           probe baseline 1 0
