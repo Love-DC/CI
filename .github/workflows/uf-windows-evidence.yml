@@ -25,7 +25,7 @@ jobs:
           if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'natural-day') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Expected only an exact source SHA.'
           }
-          if ($request.source_sha -cne 'a4b446b86418b2e0137f178543adf637369fabc4') {
+          if ($request.source_sha -cne '6c1cfb2729a60281fab6a6342143e580d595cd10') {
             throw 'Source SHA not approved by this workflow revision.'
           }
           "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
@@ -101,6 +101,8 @@ jobs:
             $fatal = @($r.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch '^ERROR: [0-9]+ resources still in use at exit ' }).Count
             $summary = @($r.lines | Where-Object { $_ -cmatch '^UF_PANTRY_FAIR_ACCESS passed=[0-3] total=[0-3]$' })
             if ($summary.Count -eq 1) { Write-Output $summary[0] }
+            $separated = @($r.lines | Where-Object { $_ -cmatch '^UF_PANTRY_WITNESS first_forage=[01] waiter_claim=[01] winner_food=[0-9]{1,3} loser_food=[0-9]{1,3} stock=[0-2] end_claim=[0-3] waiter_seek=[01] waiter_eat=[01] waiter_move=[01] waiter_work=[01]$' })
+            if ($separated.Count -eq 1) { Write-Output $separated[0] }
             Write-Output "UF_PANTRY_NATIVE exit=$($r.exit) timeout=$($r.timeout) fatal=$fatal marks=$($summary.Count)"
             if ($r.exit -ne 0 -or $r.timeout -ne 0 -or $fatal -ne 0 -or $summary.Count -ne 1 -or $summary[0] -cne 'UF_PANTRY_FAIR_ACCESS passed=3 total=3') { throw 'Shared pantry did not pass.' }
           } finally { Remove-Item -LiteralPath $profile -Recurse -Force -ErrorAction SilentlyContinue }
