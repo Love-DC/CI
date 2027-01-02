@@ -38,21 +38,10 @@ jobs:
           probe() {
             local rc=0 mode="$1" expected_rc="$2" expected_result="$3"
             timeout 60 "$e" --headless --path godot --script res://scripts/dev/test_attack_urgent_needs.gd >"$RUNNER_TEMP/uf-$mode.log" 2>&1 || rc=$?
-            # Classify only the reproduced Godot shutdown diagnostic, not script/runtime errors.
-            shutdown='^ERROR: 2 resources still in use at exit \(run with --verbose for details\)\.
-            if [ "$rc" -ne "$expected_rc" ]; then echo "$mode: unexpected exit $rc"; exit 1; fi
-            grep -qx 'UF_ATTACK_URGENT eat=1 forage=1 empty=1 regular=1' "$RUNNER_TEMP/uf-$mode.log" || { echo "$mode: urgent regressions failed"; exit 1; }
-            grep -qx "UF_ATTACK_LEASH boundary_routes=1 outside_preserved=$expected_result" "$RUNNER_TEMP/uf-$mode.log" || { echo "$mode: range witness missing"; exit 1; }
-            echo "$mode: four prior checks pass; boundary routes; outside_preserved=$expected_result"
-          }
-          probe candidate 0 1
-          controller=godot/scripts/dev/colony_exploration.gd
-          git show "HEAD^:$controller" >"$controller"
-          test "$(git hash-object "$controller")" = "$(git rev-parse "HEAD^:$controller")"
-          probe baseline 1 0
-
-            n="$(grep -Ec "$shutdown" "$RUNNER_TEMP/uf-$mode.log" || true)"
-            if [ "$n" -gt 1 ] || grep -E '^(SCRIPT ERROR|ERROR):' "$RUNNER_TEMP/uf-$mode.log" | grep -Ev "$shutdown" >/dev/null; then echo "$mode: engine error"; exit 1; fi
+            # Recognize only the exact reproduced shutdown diagnostic.
+            shutdown='ERROR: 2 resources still in use at exit (run with --verbose for details).'
+            n="$(grep -Fxc "$shutdown" "$RUNNER_TEMP/uf-$mode.log" || true)"
+            if [ "$n" -gt 1 ] || grep -E '^(SCRIPT ERROR|ERROR):' "$RUNNER_TEMP/uf-$mode.log" | grep -Fvx "$shutdown" >/dev/null; then echo "$mode: engine error"; exit 1; fi
             echo "$mode: known shutdown resource diagnostic count=$n"
             if [ "$rc" -ne "$expected_rc" ]; then echo "$mode: unexpected exit $rc"; exit 1; fi
             grep -qx 'UF_ATTACK_URGENT eat=1 forage=1 empty=1 regular=1' "$RUNNER_TEMP/uf-$mode.log" || { echo "$mode: urgent regressions failed"; exit 1; }
