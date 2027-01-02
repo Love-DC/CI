@@ -1,4 +1,4 @@
-name: UF exact Linux X11 fauna matrix
+name: UF Windows verification (evidence only)
 on:
   push:
     branches: [ci/uf-windows-playcheck-79cca193]
@@ -8,37 +8,106 @@ on:
 permissions:
   contents: read
 jobs:
-  phase4b:
+  windows-evidence:
     if: github.repository == 'Love-DC/CI'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 16
+    runs-on: windows-2025
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Validate request and provision X11
-        shell: bash
+      - name: Validate the fixed request
+        id: request
+        shell: pwsh
         run: |
-          set -euo pipefail
-          jq -e --arg sha '309a4330f611077fdb029fce0811d9942995e0e1' '. == {source_sha: $sha}' requests/uf-windows-evidence.json >/dev/null
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb xauth libgl1-mesa-dri
-          engine="$RUNNER_TEMP/Godot_v4.7.2-stable_linux.x86_64.zip"
-          curl --fail --silent --show-error --retry 2 --location 'https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip' --output "$engine"
-          printf '%s  %s\n' 'cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4' "$engine" | sha256sum -c -
-          unzip -q "$engine" -d "$RUNNER_TEMP/uf-engine"
-      - name: Checkout exact private source read-only
+          $ErrorActionPreference = 'Stop'
+          $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
+          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'natural-day') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
+            throw 'Expected only an exact source SHA.'
+          }
+          if ($request.source_sha -cne '420f13b49e4e8ffc1d27d75cf39082b9883c211b') {
+            throw 'Source SHA not approved by this workflow revision.'
+          }
+          "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
+          "profile=$($request.profile)" >> $env:GITHUB_OUTPUT
+      - name: Checkout approved private source read-only
         uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: 309a4330f611077fdb029fce0811d9942995e0e1
+          ref: ${{ steps.request.outputs.sha }}
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           path: source
           fetch-depth: 1
           persist-credentials: false
-      - name: Run opt-in matrix without publishing private evidence
-        shell: bash
+      - name: Provision verified Godot 4.7.2
+        id: provision
+        shell: pwsh
         run: |
-          set -euo pipefail
-          bash -n source/tools/check-fauna-phase4b.sh
-          bash source/tools/check-fauna-phase4b.sh "$RUNNER_TEMP/uf-engine/Godot_v4.7.2-stable_linux.x86_64" '309a4330f611077fdb029fce0811d9942995e0e1'
+          $ErrorActionPreference = 'Stop'
+          $version = '4.7.2-stable'
+          $release = 'https://github.com/godotengine/godot/releases/download/' + $version
+          $assets = @{
+            'Godot_v4.7.2-stable_win64.exe.zip' = '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953'
+            'Godot_v4.7.2-stable_export_templates.tpz' = 'f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011'
+          }
+          foreach ($asset in $assets.GetEnumerator()) {
+            $file = Join-Path $env:RUNNER_TEMP $asset.Key
+            Invoke-WebRequest -Uri "$release/$($asset.Key)" -OutFile $file
+            if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $asset.Value) {
+              throw 'Official release asset failed SHA-256 verification.'
+            }
+          }
+          $editor = Join-Path $env:RUNNER_TEMP 'uf-editor'
+          $templates = Join-Path $env:RUNNER_TEMP 'uf-templates'
+          Expand-Archive -LiteralPath (Join-Path $env:RUNNER_TEMP 'Godot_v4.7.2-stable_win64.exe.zip') -DestinationPath $editor
+          [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $env:RUNNER_TEMP 'Godot_v4.7.2-stable_export_templates.tpz'), $templates)
+          $target = Join-Path $env:APPDATA 'Godot/export_templates/4.7.2.stable'
+          New-Item -ItemType Directory -Path $target -Force | Out-Null
+          Copy-Item -Path (Join-Path $templates 'templates/*') -Destination $target -Recurse -Force
+          $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64_console.exe'
+          if (!(Test-Path -LiteralPath $engine -PathType Leaf) -or !(Test-Path -LiteralPath (Join-Path $target 'windows_release_x86_64.exe') -PathType Leaf)) {
+            throw 'Expected Windows editor or release template missing.'
+          }
+          "UF_GODOT=$engine" >> $env:GITHUB_ENV
+      - name: Verify hunt offer preserves urgent recovery
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          if ((git -C $source rev-parse HEAD) -cne '${{ steps.request.outputs.sha }}' -or @(git -C $source status --porcelain).Count -ne 0) { throw 'Exact source verification failed.' }
+          if ((& $env:UF_GODOT --version) -cnotmatch '^4\.7\.2\.stable\.') { throw 'Unexpected Godot version.' }
+          $profile = Join-Path $env:RUNNER_TEMP ('uf-local-guard-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $profile | Out-Null
+          $env:APPDATA = $profile; $env:LOCALAPPDATA = $profile; $env:UF_CI_FIRST_MEAL_PROFILE = $profile
+          function Run-Private([string]$stage,[string[]]$arguments,[int]$budget) {
+            $out = Join-Path $profile "$stage.out"; $err = Join-Path $profile "$stage.err"
+            $process = Start-Process -FilePath $env:UF_GODOT -ArgumentList $arguments -WorkingDirectory $source -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+            $timedOut = !$process.WaitForExit($budget)
+            if ($timedOut) { $process.Kill($true); $process.WaitForExit() }
+            return @{ exit = $process.ExitCode; timeout = [int]$timedOut; lines = @((Get-Content -LiteralPath $out) + (Get-Content -LiteralPath $err)) }
+          }
+          try {
+            $i = Run-Private 'import' @('--headless','--path','godot','--editor','--import') 180000
+            if ($i.exit -ne 0 -or $i.timeout -ne 0) { throw 'Asset import failed.' }
+            function Check-Attack([string]$stage,[string]$test,[int]$exit,[string]$expected) {
+              $r = Run-Private $stage @('--headless','--path','godot','--script',"res://scripts/dev/$test") 90000
+              $fatal = @($r.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch '^ERROR: [0-9]+ resources still in use at exit ' }).Count
+              $hits = @($r.lines | Where-Object { $_ -ceq $expected }).Count
+              Write-Output "UF_ATTACK_GATE stage=$stage exit=$($r.exit) timeout=$($r.timeout) fatal=$fatal expected=$hits"
+              if ($r.exit -ne $exit -or $r.timeout -ne 0 -or $fatal -ne 0 -or $hits -ne 1) { throw 'Attack acceptance did not match.' }
+            }
+            $parse = Run-Private 'parse' @('--headless','--path','godot','--check-only','--script','res://scripts/dev/test_wild_hunt_recovery_offer.gd') 90000
+            if ($parse.exit -ne 0 -or $parse.timeout -ne 0) { throw 'Guard fixture preflight failed.' }
+            Check-Attack 'fixed' 'test_wild_hunt_recovery_offer.gd' 0 'UF_HUNT_RECOVERY ready=1 travel=1 rest=1 hunger=1'
+            Check-Attack 'settlement' 'test_wild_hunt_urgent_completion.gd' 0 'UF_HUNT_URGENT normal=1 urgent=1'
+            $file = Join-Path $source 'godot/scripts/dev/colony_exploration.gd'
+            $data = [IO.File]::ReadAllText($file)
+            $data = $data.Replace([string][char]13, '')
+            $before = ('			or _selected == null or colony == null or scheduler == null \','			or tile_state(tile) != ExplorationScript.VISIBLE:','		return {}','	if not bool(colony.call("is_alive", resident)) or _draft_needs_release(_selected, resident) \','			or bool(colony.call("should_seek_food", resident)) or _combat_orders.has(resident):','		return {}','	var animal := fauna_info(tile)','	if not bool(animal.get("mature", false)) or FaunaTypesScript.hunt_drop(int(animal.get("species", 0))).is_empty():' -join [char]10)
+            $after = ('			or _selected == null or colony == null or scheduler == null \','			or tile_state(tile) != ExplorationScript.VISIBLE:','		return {}','	if not bool(colony.call("is_alive", resident)) or bool(_selected.get("incapacitated")) \','			or bool(colony.call("should_seek_food", resident)) or _combat_orders.has(resident) \','			or str(_selected.get("work_kind")) in ["eat", "emergency_forage"]:','		return {}','	var animal := fauna_info(tile)','	if not bool(animal.get("mature", false)) or FaunaTypesScript.hunt_drop(int(animal.get("species", 0))).is_empty():' -join [char]10)
+            if ([regex]::Matches($data, [regex]::Escape($before)).Count -ne 1) { throw 'Hunt counterexample anchor mismatch.' }
+            $data = $data.Replace($before, $after)
+            [IO.File]::WriteAllText($file, $data, [Text.UTF8Encoding]::new($false))
+            if ((& git hash-object $file) -cne 'ceee80b48317b01cee8b295cb9ead7b7ea08a67b') { throw 'Attack negative control is not the exact main controller blob.' }
+            Check-Attack 'original' 'test_wild_hunt_recovery_offer.gd' 1 'UF_HUNT_RECOVERY ready=1 travel=0 rest=0 hunger=1'
+          } finally { Remove-Item -LiteralPath $profile -Recurse -Force -ErrorAction SilentlyContinue }
