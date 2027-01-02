@@ -1,4 +1,4 @@
-name: UF exact continuous colony witness
+name: UF exact source differential check
 on:
   push:
     branches: [ci/uf-windows-playcheck-79cca193]
@@ -6,25 +6,28 @@ on:
 permissions:
   contents: read
 jobs:
-  witness:
+  differential:
     if: github.repository == 'Love-DC/CI'
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: 9fa295d963c4bdb4afda361e09b52b7ce732bc80
           token: ${{ secrets.UF_SOURCE_TOKEN }}
+
+          ref: dcb0854c71adc82e9a6f10e93eb916553391affe
+
           fetch-depth: 2
           persist-credentials: false
           submodules: recursive
-      - name: Verify natural day, woodworking and independent Continue
+      - name: Verify exact source and differential
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 9fa295d963c4bdb4afda361e09b52b7ce732bc80
-          test "$(git rev-parse HEAD^2)" = 4e1dc2e6abb55b6184023b569b284840e103b123
+          test "$(git rev-parse HEAD)" = dcb0854c71adc82e9a6f10e93eb916553391affe
+          test "$(git rev-parse HEAD^)" = e3455e0bf2397167ae08da91cded96dbacc8a1ee
+          git rev-parse HEAD
           test -z "$(git status --porcelain)"
           b=Godot_v4.7.2-stable_linux.x86_64
           curl -fsSL --retry 3 "https://github.com/godotengine/godot/releases/download/4.7.2-stable/$b.zip" -o "$RUNNER_TEMP/godot.zip"
@@ -32,23 +35,24 @@ jobs:
           unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/engine"
           e="$RUNNER_TEMP/engine/$b"
           "$e" --version | grep -E '^4\.7\.2\.stable\.'
-          export XDG_DATA_HOME="$(mktemp -d /tmp/uf-first-meal.XXXXXX)"
-          timeout 120 "$e" --headless --editor --path godot --import >"$RUNNER_TEMP/uf-import.log" 2>&1
-          if grep -Eq 'SCRIPT ERROR|Parse Error|Failed to load script' "$RUNNER_TEMP/uf-import.log"; then echo 'Import parse or load failure'; exit 1; fi
-          run() {
-            local name="$1" stem="$2" mode="$3" budget="$4" rc=0
-            xvfb-run -a -s "-screen 0 900x600x24" timeout "$budget" "$e" --audio-driver Dummy --path godot --script "res://scripts/dev/$stem.gd" -- "$mode" >"$RUNNER_TEMP/uf-$name.log" 2>&1 || rc=$?
-            echo "phase=$name exit=$rc"
-            test "$rc" -eq 0
-            if grep -Eq '^(SCRIPT ERROR|ERROR):' "$RUNNER_TEMP/uf-$name.log"; then exit 1; fi
+          export XDG_DATA_HOME="$(mktemp -d "$RUNNER_TEMP/uf-leash.XXXXXX")"
+          timeout 120 "$e" --headless --editor --path godot --import >"$RUNNER_TEMP/uf-import.log" 2>&1 || { echo 'Import failed'; exit 1; }
+          if grep -Eq 'SCRIPT ERROR|Parse Error|Failed to load script' "$RUNNER_TEMP/uf-import.log"; then echo 'Import parse/load failure'; exit 1; fi
+          probe() {
+            local rc=0 mode="$1" expected_rc="$2" expected_result="$3"
+            export XDG_DATA_HOME="$(mktemp -d "/tmp/uf-wood-batch-retrieve.XXXXXX")"
+            export UF_CI_ISOLATED_PROFILE="$XDG_DATA_HOME"
+            xvfb-run -a -s "-screen 0 900x600x24" timeout 90 "$e" --audio-driver Dummy --resolution 900x600 --path godot --script res://scripts/dev/test_wood_batch_retrieval.gd -- --uf-retrieval-reserved-quote >"$RUNNER_TEMP/uf-$mode.log" 2>&1 || rc=$?
+            if grep -Eq '^(SCRIPT ERROR|ERROR):' "$RUNNER_TEMP/uf-$mode.log"; then echo "$mode: engine error"; exit 1; fi
+            if [ "$rc" -ne "$expected_rc" ]; then echo "$mode: unexpected exit $rc"; exit 1; fi
+            local total="6 total=6" queued=0
+            if [ "$expected_result" -eq 0 ]; then total="3 total=4"; queued=1; fi
+            grep -Fqx "UF_WOOD_BATCH_RETRIEVE passed=$total" "$RUNNER_TEMP/uf-$mode.log" || { echo "$mode: reservation suite mismatch"; exit 1; }
+            grep -Eq "^UF_WOOD_RESERVED_QUOTE stale_clicked=1 stale_queued=$queued free=[1-9][0-9]*$" "$RUNNER_TEMP/uf-$mode.log" || { echo "$mode: focused witness mismatch"; exit 1; }
+            echo "$mode: wood quote witness matched"
           }
-          run day test_fresh_first_meal --uf-natural-colony-day-save 720
-          test -n "$(find "$XDG_DATA_HOME" -name natural-colony-day-witness.json -print -quit)"
-          run woodworking test_fresh_plank_and_cold --prepare-after-natural-day 720
-          test -n "$(find "$XDG_DATA_HOME" -name fresh-plank-witness.json -print -quit)"
-          run continue test_fresh_plank_and_cold --verify-after-natural-day 300
-          grep -Eq '^UF_NATURAL_COLONY_DAY stage=complete elapsed=1[2-9][0-9][0-9] stocked=1 fed=2 rested=2 alive=1 crossed=1$' "$RUNNER_TEMP/uf-day.log"
-          grep -Fxq 'UF_NATURAL_DAY_SAVE stage=ok' "$RUNNER_TEMP/uf-day.log"
-          grep -Eq '^UF_FRESH_PLANK phase=[a-z]+ passed=30 total=30 failed=0$' "$RUNNER_TEMP/uf-woodworking.log"
-          grep -Eq '^UF_FRESH_PLANK phase=[a-z]+ passed=11 total=11 failed=0$' "$RUNNER_TEMP/uf-continue.log"
-          echo 'natural day and save passed; woodworking 30/30; independent Continue 11/11'
+          probe candidate 0 1
+          controller=godot/scripts/dev/colony_exploration.gd
+          git show "HEAD^:$controller" >"$controller"
+          test "$(git hash-object "$controller")" = "$(git rev-parse "HEAD^:$controller")"
+          probe baseline 1 0
