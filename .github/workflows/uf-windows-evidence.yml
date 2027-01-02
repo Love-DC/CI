@@ -16,7 +16,7 @@ jobs:
           repository: Love-DC/Unbroken-Frontier
           token: ${{ secrets.UF_SOURCE_TOKEN }}
 
-          ref: de3f53496160d2b9604f695f3e97e170305ed6be
+          ref: 473d13af570fb109248663ec0fd61e204a5a58ff
 
           fetch-depth: 2
           persist-credentials: false
@@ -25,8 +25,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = de3f53496160d2b9604f695f3e97e170305ed6be
-          test "$(git rev-parse HEAD^)" = 6550c4e44fc14f9af447a62ea7452850cb90478b
+          test "$(git rev-parse HEAD)" = 473d13af570fb109248663ec0fd61e204a5a58ff
+          test "$(git rev-parse HEAD^)" = fff8e6bd4beea5677dbb3303854933944c1cb783
           git rev-parse HEAD
           test -z "$(git status --porcelain)"
           b=Godot_v4.7.2-stable_linux.x86_64
@@ -40,16 +40,16 @@ jobs:
           if grep -Eq 'SCRIPT ERROR|Parse Error|Failed to load script' "$RUNNER_TEMP/uf-import.log"; then echo 'Import parse/load failure'; exit 1; fi
           probe() {
             local rc=0 mode="$1" expected_rc="$2" expected_result="$3"
-            export XDG_DATA_HOME="$(mktemp -d "/tmp/uf-wood-batch-retrieve.XXXXXX")"
+            export XDG_DATA_HOME="$(mktemp -d "/tmp/uf-pantry-menu-XXXXXX")"
             export UF_CI_ISOLATED_PROFILE="$XDG_DATA_HOME"
-            xvfb-run -a -s "-screen 0 900x600x24" timeout 90 "$e" --audio-driver Dummy --resolution 900x600 --path godot --script res://scripts/dev/test_wood_batch_retrieval.gd -- --uf-retrieval-reserved-quote >"$RUNNER_TEMP/uf-$mode.log" 2>&1 || rc=$?
+            xvfb-run -a -s "-screen 0 900x600x24" timeout 90 "$e" --audio-driver Dummy --resolution 900x600 --path godot --script res://scripts/dev/test_pantry_retrieve_context.gd -- --uf-pantry-reserved-row >"$RUNNER_TEMP/uf-$mode.log" 2>&1 || rc=$?
             if grep -Eq '^(SCRIPT ERROR|ERROR):' "$RUNNER_TEMP/uf-$mode.log"; then echo "$mode: engine error"; exit 1; fi
             if [ "$rc" -ne "$expected_rc" ]; then echo "$mode: unexpected exit $rc"; exit 1; fi
-            local total="6 total=6" queued=0
-            if [ "$expected_result" -eq 0 ]; then total="3 total=4"; queued=1; fi
-            grep -Fqx "UF_WOOD_BATCH_RETRIEVE passed=$total" "$RUNNER_TEMP/uf-$mode.log" || { echo "$mode: reservation suite mismatch"; exit 1; }
-            grep -Eq "^UF_WOOD_RESERVED_QUOTE stale_clicked=1 stale_queued=$queued free=[1-9][0-9]*$" "$RUNNER_TEMP/uf-$mode.log" || { echo "$mode: focused witness mismatch"; exit 1; }
-            echo "$mode: wood quote witness matched"
+            local total="10/10" offered=0 note=1
+            if [ "$expected_result" -eq 0 ]; then total="8/10"; offered=1; note=0; fi
+            grep -Fqx "[PANTRY_RETRIEVE_MENU] passed=$total" "$RUNNER_TEMP/uf-$mode.log" || { echo "$mode: reservation suite mismatch"; exit 1; }
+            grep -Eq "^UF_PANTRY_RESERVED_ROW offered=$offered note=$note refused=1$" "$RUNNER_TEMP/uf-$mode.log" || { echo "$mode: focused witness mismatch"; exit 1; }
+            echo "$mode: ordinary pantry witness matched"
           }
           probe candidate 0 1
           controller=godot/scripts/dev/colony_exploration.gd
