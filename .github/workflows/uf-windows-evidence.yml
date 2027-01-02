@@ -2,64 +2,50 @@ name: UF exact source differential check
 on:
   push:
     branches: [ci/uf-windows-playcheck-79cca193]
+    paths: ['.github/workflows/uf-windows-evidence.yml']
 permissions:
   contents: read
 jobs:
-  corruption-menu:
+  differential:
     if: github.repository == 'Love-DC/CI'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
+          ref: 2e4fb0bb612c0406d812848136c4b949fca5b8a7
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           fetch-depth: 2
-          ref: 19ec09d09eaa7f340280e0af6e5e1a8348a18cbd
           persist-credentials: false
           submodules: recursive
-      - name: Run real menu OFF and ON fixture on exact SHA
+      - name: Verify exact source and differential
         shell: bash
         run: |
           set -euo pipefail
-          git rev-parse HEAD
-          test "$(git rev-parse HEAD)" = 19ec09d09eaa7f340280e0af6e5e1a8348a18cbd
+          test "$(git rev-parse HEAD)" = 2e4fb0bb612c0406d812848136c4b949fca5b8a7
+          test "$(git rev-parse HEAD^)" = ec22440dc9964526a45230f521d7d533e6fd5908
           test -z "$(git status --porcelain)"
           b=Godot_v4.7.2-stable_linux.x86_64
           curl -fsSL --retry 3 "https://github.com/godotengine/godot/releases/download/4.7.2-stable/$b.zip" -o "$RUNNER_TEMP/godot.zip"
           echo "cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4  $RUNNER_TEMP/godot.zip" | sha256sum -c -
           unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/engine"
-          engine="$RUNNER_TEMP/engine/$b"
-          "$engine" --version | grep -E '^4\.7\.2\.stable\.'
-          export XDG_DATA_HOME="$(mktemp -d "$RUNNER_TEMP/uf-corruption-menu-test.XXXXXX")"
-          timeout 120 "$engine" --headless --editor --path godot --import >"$RUNNER_TEMP/import.log" 2>&1
-          if grep -Eq 'SCRIPT ERROR|Parse Error|Failed to load script' "$RUNNER_TEMP/import.log"; then
-            exit 1
-          fi
-          set +e
-          xvfb-run -a -s "-screen 0 1440x900x24" timeout 160 "$engine" --audio-driver Dummy --path godot --script res://scripts/dev/test_corruption_menu.gd >"$RUNNER_TEMP/check.log" 2>&1
-          rc=$?
-          set -e
-          test "$rc" -eq 0
-          if grep -Eq '^(SCRIPT ERROR|ERROR):' "$RUNNER_TEMP/check.log"; then exit 1; fi
-          grep -q '^DEATH slot=colony_1 .* hp=0' "$RUNNER_TEMP/check.log"
-          grep -q '^DEATH slot=colony_2 .* hp=0' "$RUNNER_TEMP/check.log"
-          python3 -c 'import re,sys; a=re.findall(r"^Corruption Menu: (\d+)/(\d+)$",open(sys.argv[1]).read(),re.M); assert len(a)==1 and a[0][0]==a[0][1] and int(a[0][0])>=30' "$RUNNER_TEMP/check.log"
-          echo 'Candidate: 53 checks passed with both outcomes'
+          e="$RUNNER_TEMP/engine/$b"
+          "$e" --version | grep -E '^4\.7\.2\.stable\.'
+          export XDG_DATA_HOME="$(mktemp -d "$RUNNER_TEMP/uf-leash.XXXXXX")"
+          timeout 120 "$e" --headless --editor --path godot --import >"$RUNNER_TEMP/uf-import.log" 2>&1 || { echo 'Import failed'; exit 1; }
+          if grep -Eq 'SCRIPT ERROR|Parse Error|Failed to load script' "$RUNNER_TEMP/uf-import.log"; then echo 'Import parse/load failure'; exit 1; fi
+          probe() {
+            local rc=0 mode="$1" expected_rc="$2" expected_result="$3"
+            timeout 60 "$e" --headless --path godot --script res://scripts/dev/test_attack_urgent_needs.gd >"$RUNNER_TEMP/uf-$mode.log" 2>&1 || rc=$?
+            if grep -Eq '^(SCRIPT ERROR|ERROR):' "$RUNNER_TEMP/uf-$mode.log"; then echo "$mode: engine error"; exit 1; fi
+            if [ "$rc" -ne "$expected_rc" ]; then echo "$mode: unexpected exit $rc"; exit 1; fi
+            grep -qx 'UF_ATTACK_URGENT eat=1 forage=1 empty=1 regular=1' "$RUNNER_TEMP/uf-$mode.log" || { echo "$mode: urgent regressions failed"; exit 1; }
+            grep -qx "UF_ATTACK_LEASH boundary_routes=1 outside_preserved=$expected_result" "$RUNNER_TEMP/uf-$mode.log" || { echo "$mode: range witness missing"; exit 1; }
+            echo "$mode: four prior checks pass; boundary routes; outside_preserved=$expected_result"
+          }
+          probe candidate 0 1
           controller=godot/scripts/dev/colony_exploration.gd
-          test "$(git rev-parse HEAD^)" = cb662f15b45946b1c3878ca4416b2d5b22e0e8df
-          git show "HEAD^:$controller" > "$controller"
+          git show "HEAD^:$controller" >"$controller"
           test "$(git hash-object "$controller")" = "$(git rev-parse "HEAD^:$controller")"
-          export XDG_DATA_HOME="$(mktemp -d "$RUNNER_TEMP/uf-corruption-menu-test.XXXXXX")"
-          rc=0
-          xvfb-run -a -s "-screen 0 1440x900x24" timeout 160 "$engine" --audio-driver Dummy --path godot --script res://scripts/dev/test_corruption_menu.gd >"$RUNNER_TEMP/baseline.log" 2>&1 || rc=$?
-          test "$rc" -eq 1
-          python3 - "$RUNNER_TEMP/baseline.log" <<'PY'
-          import re, sys
-          s=open(sys.argv[1]).read()
-          errors=[line for line in s.splitlines() if line.startswith('ERROR:')]
-          assert len(errors)==1 and 'localized attack toast respects corruption setting' in errors[0]
-          assert re.findall(r'^Corruption Menu: (\d+/\d+)$',s,re.M)==['52/53']
-          assert s.count(' hp=0')==2 and not re.search(r'^SCRIPT ERROR:',s,re.M)
-          print('Baseline: 52/53; only the expected assertion failed')
-          PY
+          probe baseline 1 0
