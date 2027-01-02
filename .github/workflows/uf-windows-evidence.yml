@@ -90,9 +90,9 @@ jobs:
             $i = Run-Private 'import' @('--headless','--path','godot','--editor','--import') 180000
             if ($i.exit -ne 0 -or $i.timeout -ne 0) { throw 'Asset import failed.' }
             function Hunt-Window([string]$stage, [string]$arg, [string]$expected) {
-              $sub = Join-Path $profile $stage
+              $sub = Join-Path $profile ('uf-named-hunt-' + $stage)
               New-Item -ItemType Directory -Path $sub | Out-Null
-              $env:APPDATA = $sub; $env:LOCALAPPDATA = $sub
+              $env:APPDATA = $sub; $env:LOCALAPPDATA = $sub; $env:UF_CI_ISOLATED_PROFILE = $sub
               $r = Run-Private $stage @('--path','godot','--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--audio-driver','Dummy','--script','res://scripts/dev/test_named_wildlife_hunt_window.gd','--',$arg) 180000
               $fatal = @($r.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch '^ERROR: [0-9]+ resources still in use at exit ' }).Count
               $hits = @($r.lines | Where-Object { $_ -ceq $expected }).Count
