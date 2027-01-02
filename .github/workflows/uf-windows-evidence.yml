@@ -47,11 +47,8 @@ jobs:
           run woodworking test_fresh_plank_and_cold --prepare-after-natural-day 720
           test -n "$(find "$XDG_DATA_HOME" -name fresh-plank-witness.json -print -quit)"
           run continue test_fresh_plank_and_cold --verify-after-natural-day 300
-          grep -Eq '^UF_NATURAL_COLONY_DAY stage=complete elapsed=1[2-9][0-9][0-9] stocked=1 fed=2 rested=2 alive=1 crossed=1
- "$RUNNER_TEMP/uf-day.log"
+          grep -Eq '^UF_NATURAL_COLONY_DAY stage=complete elapsed=1[2-9][0-9][0-9] stocked=1 fed=2 rested=2 alive=1 crossed=1$' "$RUNNER_TEMP/uf-day.log"
           grep -Fxq 'UF_NATURAL_DAY_SAVE stage=ok' "$RUNNER_TEMP/uf-day.log"
-          grep -Eq '^UF_FRESH_PLANK phase=[a-z]+ passed=30 total=30 failed=0
- "$RUNNER_TEMP/uf-woodworking.log"
-          grep -Eq '^UF_FRESH_PLANK phase=[a-z]+ passed=11 total=11 failed=0
- "$RUNNER_TEMP/uf-continue.log"
+          grep -Eq '^UF_FRESH_PLANK phase=[a-z]+ passed=30 total=30 failed=0$' "$RUNNER_TEMP/uf-woodworking.log"
+          grep -Eq '^UF_FRESH_PLANK phase=[a-z]+ passed=11 total=11 failed=0$' "$RUNNER_TEMP/uf-continue.log"
           echo 'natural day and save passed; woodworking 30/30; independent Continue 11/11'
