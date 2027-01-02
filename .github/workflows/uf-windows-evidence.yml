@@ -1,4 +1,4 @@
-name: UF exact source differential check
+name: UF streamed tree candidate regression
 on:
   push:
     branches: [ci/uf-windows-playcheck-79cca193]
@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 jobs:
-  differential:
+  tree-regression:
     if: github.repository == 'Love-DC/CI'
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -16,16 +16,16 @@ jobs:
           repository: Love-DC/Unbroken-Frontier
           token: ${{ secrets.UF_SOURCE_TOKEN }}
 
-          ref: dcb0854c71adc82e9a6f10e93eb916553391affe
+          ref: 4ab9665eddef1f749bbb3d0ead3039dc84d6c6d5
 
           fetch-depth: 2
           persist-credentials: false
           submodules: recursive
-      - name: Verify exact source and differential
+      - name: Verify exact source and tree baseline
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = dcb0854c71adc82e9a6f10e93eb916553391affe
+          test "$(git rev-parse HEAD)" = 4ab9665eddef1f749bbb3d0ead3039dc84d6c6d5
           test "$(git rev-parse HEAD^)" = e3455e0bf2397167ae08da91cded96dbacc8a1ee
           git rev-parse HEAD
           test -z "$(git status --porcelain)"
@@ -35,24 +35,10 @@ jobs:
           unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/engine"
           e="$RUNNER_TEMP/engine/$b"
           "$e" --version | grep -E '^4\.7\.2\.stable\.'
-          export XDG_DATA_HOME="$(mktemp -d "$RUNNER_TEMP/uf-leash.XXXXXX")"
+          export XDG_DATA_HOME="$(mktemp -d "$RUNNER_TEMP/uf-tree.XXXXXX")"
           timeout 120 "$e" --headless --editor --path godot --import >"$RUNNER_TEMP/uf-import.log" 2>&1 || { echo 'Import failed'; exit 1; }
           if grep -Eq 'SCRIPT ERROR|Parse Error|Failed to load script' "$RUNNER_TEMP/uf-import.log"; then echo 'Import parse/load failure'; exit 1; fi
-          probe() {
-            local rc=0 mode="$1" expected_rc="$2" expected_result="$3"
-            export XDG_DATA_HOME="$(mktemp -d "/tmp/uf-wood-batch-retrieve.XXXXXX")"
-            export UF_CI_ISOLATED_PROFILE="$XDG_DATA_HOME"
-            xvfb-run -a -s "-screen 0 900x600x24" timeout 90 "$e" --audio-driver Dummy --resolution 900x600 --path godot --script res://scripts/dev/test_wood_batch_retrieval.gd -- --uf-retrieval-reserved-quote >"$RUNNER_TEMP/uf-$mode.log" 2>&1 || rc=$?
-            if grep -Eq '^(SCRIPT ERROR|ERROR):' "$RUNNER_TEMP/uf-$mode.log"; then echo "$mode: engine error"; exit 1; fi
-            if [ "$rc" -ne "$expected_rc" ]; then echo "$mode: unexpected exit $rc"; exit 1; fi
-            local total="6 total=6" queued=0
-            if [ "$expected_result" -eq 0 ]; then total="3 total=4"; queued=1; fi
-            grep -Fqx "UF_WOOD_BATCH_RETRIEVE passed=$total" "$RUNNER_TEMP/uf-$mode.log" || { echo "$mode: reservation suite mismatch"; exit 1; }
-            grep -Eq "^UF_WOOD_RESERVED_QUOTE stale_clicked=1 stale_queued=$queued free=[1-9][0-9]*$" "$RUNNER_TEMP/uf-$mode.log" || { echo "$mode: focused witness mismatch"; exit 1; }
-            echo "$mode: wood quote witness matched"
-          }
-          probe candidate 0 1
-          controller=godot/scripts/dev/colony_exploration.gd
-          git show "HEAD^:$controller" >"$controller"
-          test "$(git hash-object "$controller")" = "$(git rev-parse "HEAD^:$controller")"
-          probe baseline 1 0
+          timeout 120 "$e" --headless --path godot --script res://scripts/world/test_tree_baseline_cells.gd >"$RUNNER_TEMP/tree-regression.log" 2>&1 || { echo 'tree assertion failure or timeout'; exit 1; }
+          if grep -Eq '^(SCRIPT ERROR|ERROR):' "$RUNNER_TEMP/tree-regression.log"; then echo 'tree runtime engine error'; exit 1; fi
+          grep -Eq '^Tree origin parity: 81920 reads, growing=[1-9][0-9]* corrupted=[1-9][0-9]* empty=[1-9][0-9]*$' "$RUNNER_TEMP/tree-regression.log"
+          echo 'tree baseline parity 81920 reads and 16 bounded candidate-order scenarios passed'
