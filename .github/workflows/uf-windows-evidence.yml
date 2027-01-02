@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: 8cd00c24ad61a4a07ce50928e04ce2d9935a3f6e
+          ref: 5e7309232516a84da54a9c5ae123e551ce01eb76
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           fetch-depth: 2
           persist-credentials: false
@@ -23,7 +23,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 8cd00c24ad61a4a07ce50928e04ce2d9935a3f6e
+          test "$(git rev-parse HEAD)" = 5e7309232516a84da54a9c5ae123e551ce01eb76
           test "$(git rev-parse HEAD^)" = 348d75db8c9eb61ba6bb19957f84ffa6486820e1
           test -z "$(git status --porcelain)"
           b=Godot_v4.7.2-stable_linux.x86_64
@@ -37,12 +37,14 @@ jobs:
           if grep -Eq 'SCRIPT ERROR|Parse Error|Failed to load script' "$RUNNER_TEMP/uf-import.log"; then echo 'Import parse/load failure'; exit 1; fi
           probe() {
             local rc=0 mode="$1" expected_rc="$2" expected_result="$3"
-            export XDG_DATA_HOME="$(mktemp -d "$RUNNER_TEMP/uf-cook-reserved-XXXXXX")"
-            export UF_CI_ISOLATED_PROFILE="$XDG_DATA_HOME"
-            xvfb-run -a -s "-screen 0 900x600x24" timeout 90 "$e" --audio-driver Dummy --resolution 900x600 --path godot --script res://scripts/dev/test_cook_pickup_reservation.gd >"$RUNNER_TEMP/uf-$mode.log" 2>&1 || rc=$?
+            timeout 60 "$e" --headless --path godot --script res://scripts/world/test_frontier_retaliation.gd >"$RUNNER_TEMP/uf-$mode.log" 2>&1 || rc=$?
             if grep -Eq '^(SCRIPT ERROR|ERROR):' "$RUNNER_TEMP/uf-$mode.log"; then echo "$mode: engine error"; exit 1; fi
             if [ "$rc" -ne "$expected_rc" ]; then echo "$mode: unexpected exit $rc"; exit 1; fi
-            grep -Fqx 'UF_COOK_RESERVED passed=12 total=12' "$RUNNER_TEMP/uf-$mode.log" || { echo "reservation witness did not pass"; exit 1; }
-            echo 'Exact reservation witness: 12/12'
+            grep -qx "UF_FRONTIER_RETALIATION civilian=1 equipped_actor=$expected_result draft=1 hold_until_clear=1 hold=1 attack=1" "$RUNNER_TEMP/uf-$mode.log" || { echo "$mode: validation marker mismatch"; exit 1; }
+            echo "$mode: existing five controls pass; attribution=$expected_result"
           }
           probe candidate 0 1
+          controller=godot/scripts/world/frontier_threat_runtime.gd
+          git show "HEAD^:$controller" >"$controller"
+          test "$(git hash-object "$controller")" = "$(git rev-parse "HEAD^:$controller")"
+          probe baseline 1 0
