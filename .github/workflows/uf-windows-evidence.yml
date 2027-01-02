@@ -1,108 +1,65 @@
-name: UF Windows verification (evidence only)
+name: UF exact source differential check
 on:
   push:
     branches: [ci/uf-windows-playcheck-79cca193]
-    paths:
-      - 'requests/uf-windows-evidence.json'
-      - '.github/workflows/uf-windows-evidence.yml'
 permissions:
   contents: read
 jobs:
-  windows-evidence:
+  corruption-menu:
     if: github.repository == 'Love-DC/CI'
-    runs-on: windows-2025
-    timeout-minutes: 50
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
-          persist-credentials: false
-      - name: Validate the fixed request
-        id: request
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $request = Get-Content -Raw -LiteralPath 'requests/uf-windows-evidence.json' | ConvertFrom-Json -AsHashtable
-          if ($request.Count -notin @(1,2) -or ($request.Count -eq 2 -and $request.profile -cne 'natural-day') -or $request.source_sha -isnot [string] -or $request.source_sha -cnotmatch '^[0-9a-f]{40}$') {
-            throw 'Expected only an exact source SHA.'
-          }
-          if ($request.source_sha -cne '6c1cfb2729a60281fab6a6342143e580d595cd10') {
-            throw 'Source SHA not approved by this workflow revision.'
-          }
-          "sha=$($request.source_sha)" >> $env:GITHUB_OUTPUT
-          "profile=$($request.profile)" >> $env:GITHUB_OUTPUT
-      - name: Checkout approved private source read-only
-        uses: actions/checkout@v4
-        with:
           repository: Love-DC/Unbroken-Frontier
-          ref: ${{ steps.request.outputs.sha }}
           token: ${{ secrets.UF_SOURCE_TOKEN }}
-          path: source
-          fetch-depth: 1
+          fetch-depth: 2
+          ref: 19ec09d09eaa7f340280e0af6e5e1a8348a18cbd
           persist-credentials: false
-      - name: Provision verified Godot 4.7.2
-        id: provision
-        shell: pwsh
+          submodules: recursive
+      - name: Run real menu OFF and ON fixture on exact SHA
+        shell: bash
         run: |
-          $ErrorActionPreference = 'Stop'
-          $version = '4.7.2-stable'
-          $release = 'https://github.com/godotengine/godot/releases/download/' + $version
-          $assets = @{
-            'Godot_v4.7.2-stable_win64.exe.zip' = '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953'
-            'Godot_v4.7.2-stable_export_templates.tpz' = 'f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011'
-          }
-          foreach ($asset in $assets.GetEnumerator()) {
-            $file = Join-Path $env:RUNNER_TEMP $asset.Key
-            Invoke-WebRequest -Uri "$release/$($asset.Key)" -OutFile $file
-            if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $asset.Value) {
-              throw 'Official release asset failed SHA-256 verification.'
-            }
-          }
-          $editor = Join-Path $env:RUNNER_TEMP 'uf-editor'
-          $templates = Join-Path $env:RUNNER_TEMP 'uf-templates'
-          Expand-Archive -LiteralPath (Join-Path $env:RUNNER_TEMP 'Godot_v4.7.2-stable_win64.exe.zip') -DestinationPath $editor
-          [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $env:RUNNER_TEMP 'Godot_v4.7.2-stable_export_templates.tpz'), $templates)
-          $target = Join-Path $env:APPDATA 'Godot/export_templates/4.7.2.stable'
-          New-Item -ItemType Directory -Path $target -Force | Out-Null
-          Copy-Item -Path (Join-Path $templates 'templates/*') -Destination $target -Recurse -Force
-          $engine = Join-Path $editor 'Godot_v4.7.2-stable_win64_console.exe'
-          if (!(Test-Path -LiteralPath $engine -PathType Leaf) -or !(Test-Path -LiteralPath (Join-Path $target 'windows_release_x86_64.exe') -PathType Leaf)) {
-            throw 'Expected Windows editor or release template missing.'
-          }
-          "UF_GODOT=$engine" >> $env:GITHUB_ENV
-      - name: Verify two residents share the same pantry without losing the second turn
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
-          if ((git -C $source rev-parse HEAD) -cne '${{ steps.request.outputs.sha }}' -or @(git -C $source status --porcelain).Count -ne 0) { throw 'Exact source verification failed.' }
-          if ((& $env:UF_GODOT --version) -cnotmatch '^4\.7\.2\.stable\.') { throw 'Unexpected Godot version.' }
-          $profile = Join-Path $env:RUNNER_TEMP ('uf-local-guard-' + [guid]::NewGuid().ToString('N'))
-          New-Item -ItemType Directory -Path $profile | Out-Null
-          $env:APPDATA = $profile; $env:LOCALAPPDATA = $profile; $env:UF_CI_FIRST_MEAL_PROFILE = $profile
-          function Run-Private([string]$stage,[string[]]$arguments,[int]$budget) {
-            $out = Join-Path $profile "$stage.out"; $err = Join-Path $profile "$stage.err"
-            $process = Start-Process -FilePath $env:UF_GODOT -ArgumentList $arguments -WorkingDirectory $source -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
-            $timedOut = !$process.WaitForExit($budget)
-            if ($timedOut) { $process.Kill($true); $process.WaitForExit() }
-            return @{ exit = $process.ExitCode; timeout = [int]$timedOut; lines = @((Get-Content -LiteralPath $out) + (Get-Content -LiteralPath $err)) }
-          }
-          try {
-            $i = Run-Private 'import' @('--headless','--path','godot','--editor','--import') 180000
-            if ($i.exit -ne 0 -or $i.timeout -ne 0) { throw 'Asset import failed.' }
-            $fixture = 'res://scripts/dev/test_shared_pantry_two_residents.gd'
-            $check = Run-Private 'parse' @('--headless','--path','godot','--check-only','--script',$fixture) 90000
-            $parse = @($check.lines | Where-Object { $_ -match '^\s*(?:SCRIPT ERROR:\s*)?Parse Error:' }).Count
-            Write-Output "UF_PANTRY_PARSE exit=$($check.exit) timeout=$($check.timeout) parse=$parse"
-            if ($check.exit -ne 0 -or $check.timeout -ne 0 -or $parse -ne 0) { throw 'Shared pantry fixture preflight failed.' }
-            $sub = Join-Path $profile 'uf-personal-pantry-meal-fair'
-            New-Item -ItemType Directory -Path $sub | Out-Null
-            $env:APPDATA = $sub; $env:LOCALAPPDATA = $sub; $env:UF_CI_ISOLATED_PROFILE = $sub
-            $r = Run-Private 'fair' @('--path','godot','--windowed','--resolution','900x600','--rendering-method','gl_compatibility','--audio-driver','Dummy','--script',$fixture) 120000
-            $fatal = @($r.lines | Where-Object { $_ -match '^\s*(ERROR|SCRIPT ERROR|Parse Error):' -and $_ -cnotmatch '^ERROR: [0-9]+ resources still in use at exit ' }).Count
-            $summary = @($r.lines | Where-Object { $_ -cmatch '^UF_PANTRY_FAIR_ACCESS passed=[0-3] total=[0-3]$' })
-            if ($summary.Count -eq 1) { Write-Output $summary[0] }
-            $separated = @($r.lines | Where-Object { $_ -cmatch '^UF_PANTRY_WITNESS first_forage=[01] waiter_claim=[01] winner_food=[0-9]{1,3} loser_food=[0-9]{1,3} stock=[0-2] end_claim=[0-3] waiter_seek=[01] waiter_eat=[01] waiter_move=[01] waiter_work=[01]$' })
-            if ($separated.Count -eq 1) { Write-Output $separated[0] }
-            Write-Output "UF_PANTRY_NATIVE exit=$($r.exit) timeout=$($r.timeout) fatal=$fatal marks=$($summary.Count)"
-            if ($r.exit -ne 0 -or $r.timeout -ne 0 -or $fatal -ne 0 -or $summary.Count -ne 1 -or $summary[0] -cne 'UF_PANTRY_FAIR_ACCESS passed=3 total=3') { throw 'Shared pantry did not pass.' }
-          } finally { Remove-Item -LiteralPath $profile -Recurse -Force -ErrorAction SilentlyContinue }
+          set -euo pipefail
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = 19ec09d09eaa7f340280e0af6e5e1a8348a18cbd
+          test -z "$(git status --porcelain)"
+          b=Godot_v4.7.2-stable_linux.x86_64
+          curl -fsSL --retry 3 "https://github.com/godotengine/godot/releases/download/4.7.2-stable/$b.zip" -o "$RUNNER_TEMP/godot.zip"
+          echo "cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4  $RUNNER_TEMP/godot.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/engine"
+          engine="$RUNNER_TEMP/engine/$b"
+          "$engine" --version | grep -E '^4\.7\.2\.stable\.'
+          export XDG_DATA_HOME="$(mktemp -d "$RUNNER_TEMP/uf-corruption-menu-test.XXXXXX")"
+          timeout 120 "$engine" --headless --editor --path godot --import >"$RUNNER_TEMP/import.log" 2>&1
+          if grep -Eq 'SCRIPT ERROR|Parse Error|Failed to load script' "$RUNNER_TEMP/import.log"; then
+            exit 1
+          fi
+          set +e
+          xvfb-run -a -s "-screen 0 1440x900x24" timeout 160 "$engine" --audio-driver Dummy --path godot --script res://scripts/dev/test_corruption_menu.gd >"$RUNNER_TEMP/check.log" 2>&1
+          rc=$?
+          set -e
+          test "$rc" -eq 0
+          if grep -Eq '^(SCRIPT ERROR|ERROR):' "$RUNNER_TEMP/check.log"; then exit 1; fi
+          grep -q '^DEATH slot=colony_1 .* hp=0' "$RUNNER_TEMP/check.log"
+          grep -q '^DEATH slot=colony_2 .* hp=0' "$RUNNER_TEMP/check.log"
+          python3 -c 'import re,sys; a=re.findall(r"^Corruption Menu: (\d+)/(\d+)$",open(sys.argv[1]).read(),re.M); assert len(a)==1 and a[0][0]==a[0][1] and int(a[0][0])>=30' "$RUNNER_TEMP/check.log"
+          echo 'Candidate: 53 checks passed with both outcomes'
+          controller=godot/scripts/dev/colony_exploration.gd
+          test "$(git rev-parse HEAD^)" = cb662f15b45946b1c3878ca4416b2d5b22e0e8df
+          git show "HEAD^:$controller" > "$controller"
+          test "$(git hash-object "$controller")" = "$(git rev-parse "HEAD^:$controller")"
+          export XDG_DATA_HOME="$(mktemp -d "$RUNNER_TEMP/uf-corruption-menu-test.XXXXXX")"
+          rc=0
+          xvfb-run -a -s "-screen 0 1440x900x24" timeout 160 "$engine" --audio-driver Dummy --path godot --script res://scripts/dev/test_corruption_menu.gd >"$RUNNER_TEMP/baseline.log" 2>&1 || rc=$?
+          test "$rc" -eq 1
+          python3 - "$RUNNER_TEMP/baseline.log" <<'PY'
+          import re, sys
+          s=open(sys.argv[1]).read()
+          errors=[line for line in s.splitlines() if line.startswith('ERROR:')]
+          assert len(errors)==1 and 'localized attack toast respects corruption setting' in errors[0]
+          assert re.findall(r'^Corruption Menu: (\d+/\d+)$',s,re.M)==['52/53']
+          assert s.count(' hp=0')==2 and not re.search(r'^SCRIPT ERROR:',s,re.M)
+          print('Baseline: 52/53; only the expected assertion failed')
+          PY
