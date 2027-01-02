@@ -24,7 +24,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = 9fa295d963c4bdb4afda361e09b52b7ce732bc80
-          test "$(git rev-parse HEAD^1)" = 4e1dc2e6abb55b6184023b569b284840e103b123
+          test "$(git rev-parse HEAD^2)" = 4e1dc2e6abb55b6184023b569b284840e103b123
           test -z "$(git status --porcelain)"
           b=Godot_v4.7.2-stable_linux.x86_64
           curl -fsSL --retry 3 "https://github.com/godotengine/godot/releases/download/4.7.2-stable/$b.zip" -o "$RUNNER_TEMP/godot.zip"
