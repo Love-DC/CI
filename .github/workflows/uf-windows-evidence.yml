@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Love-DC/Unbroken-Frontier
-          ref: 2e4fb0bb612c0406d812848136c4b949fca5b8a7
+          ref: c9f90343a59fc92e8da57c210ea516469a756bfd
           token: ${{ secrets.UF_SOURCE_TOKEN }}
           fetch-depth: 2
           persist-credentials: false
@@ -23,8 +23,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 2e4fb0bb612c0406d812848136c4b949fca5b8a7
-          test "$(git rev-parse HEAD^)" = ec22440dc9964526a45230f521d7d533e6fd5908
+          test "$(git rev-parse HEAD)" = c9f90343a59fc92e8da57c210ea516469a756bfd
+          test "$(git rev-parse HEAD^)" = 27cb33a7504c8e2c44aa9500875f818c723f40c7
           test -z "$(git status --porcelain)"
           b=Godot_v4.7.2-stable_linux.x86_64
           curl -fsSL --retry 3 "https://github.com/godotengine/godot/releases/download/4.7.2-stable/$b.zip" -o "$RUNNER_TEMP/godot.zip"
@@ -37,19 +37,14 @@ jobs:
           if grep -Eq 'SCRIPT ERROR|Parse Error|Failed to load script' "$RUNNER_TEMP/uf-import.log"; then echo 'Import parse/load failure'; exit 1; fi
           probe() {
             local rc=0 mode="$1" expected_rc="$2" expected_result="$3"
-            timeout 60 "$e" --headless --path godot --script res://scripts/dev/test_attack_urgent_needs.gd >"$RUNNER_TEMP/uf-$mode.log" 2>&1 || rc=$?
-            # Recognize only the exact reproduced shutdown diagnostic.
-            shutdown='ERROR: 2 resources still in use at exit (run with --verbose for details).'
-            n="$(grep -Fxc "$shutdown" "$RUNNER_TEMP/uf-$mode.log" || true)"
-            if [ "$n" -gt 1 ] || grep -E '^(SCRIPT ERROR|ERROR):' "$RUNNER_TEMP/uf-$mode.log" | grep -Fvx "$shutdown" >/dev/null; then echo "$mode: engine error"; exit 1; fi
-            echo "$mode: known shutdown resource diagnostic count=$n"
+            timeout 60 "$e" --headless --path godot --script res://scripts/world/test_frontier_retaliation.gd >"$RUNNER_TEMP/uf-$mode.log" 2>&1 || rc=$?
+            if grep -Eq '^(SCRIPT ERROR|ERROR):' "$RUNNER_TEMP/uf-$mode.log"; then echo "$mode: engine error"; exit 1; fi
             if [ "$rc" -ne "$expected_rc" ]; then echo "$mode: unexpected exit $rc"; exit 1; fi
-            grep -qx 'UF_ATTACK_URGENT eat=1 forage=1 empty=1 regular=1' "$RUNNER_TEMP/uf-$mode.log" || { echo "$mode: urgent regressions failed"; exit 1; }
-            grep -qx "UF_ATTACK_LEASH boundary_routes=1 outside_preserved=$expected_result" "$RUNNER_TEMP/uf-$mode.log" || { echo "$mode: range witness missing"; exit 1; }
-            echo "$mode: four prior checks pass; boundary routes; outside_preserved=$expected_result"
+            grep -qx "UF_FRONTIER_RETALIATION civilian=1 draft=$expected_result hold_until_clear=$expected_result hold=1 attack=1" "$RUNNER_TEMP/uf-$mode.log" || { echo "$mode: validation marker mismatch"; exit 1; }
+            echo "$mode: existing three controls pass; drafted and sustained-defense isolation=$expected_result"
           }
           probe candidate 0 1
-          controller=godot/scripts/dev/colony_exploration.gd
+          controller=godot/scripts/world/frontier_threat_runtime.gd
           git show "HEAD^:$controller" >"$controller"
           test "$(git hash-object "$controller")" = "$(git rev-parse "HEAD^:$controller")"
           probe baseline 1 0
